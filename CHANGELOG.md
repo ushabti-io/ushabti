@@ -10,10 +10,10 @@ has the steps. Entries name the pull request that made the change.
   so an install renders exactly the spells it is given, and `helm template`
   with no spell fails with a message that says to add one. Before, a default
   `k3s-watcher` spell that lists a write implement was merged into every
-  install unless it was set to `null` (#19).
+  install unless it was set to `null` (#44).
 - Helm: the chart `version` moves with every release, in the SemVer form of the
   package version: `0.1.0-dev.2` for `0.1.0.dev2`. The release workflow refuses
-  a tag that does not match `Chart.yaml` (#17).
+  a tag that does not match `Chart.yaml` (#44).
 
 ## 0.1.0.dev2 (2026-11-13)
 

@@ -33,3 +33,10 @@ spells:
         dry_run: true
 agent:
   model: fake
+  # Prepared for the anthropic provider before its Secret exists. Optional, so
+  # the pod starts on the fake model while the Secret is missing.
+  secretEnv:
+    - name: ANTHROPIC_API_KEY
+      secretName: ushabti-model
+      secretKey: anthropic-api-key
+      optional: true

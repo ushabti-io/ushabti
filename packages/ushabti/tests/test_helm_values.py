@@ -1,5 +1,6 @@
 """The chart ships no spell, and every spell its test values bring is safe."""
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -52,3 +53,28 @@ def test_every_spell_in_the_test_values_is_valid_and_dry_run(path: Path) -> None
         assert spell.name == name
         assert spell.spec.weighing.dry_run is True
         assert data["spec"]["weighing"]["dry_run"] is True, "say dry_run: true out loud"
+
+
+def test_a_secret_env_entry_can_be_optional_and_the_admin_token_cannot() -> None:
+    schema = json.loads((CHART / "values.schema.json").read_text(encoding="utf-8"))
+    entry = schema["properties"]["agent"]["properties"]["secretEnv"]["items"]
+    assert entry["properties"]["optional"] == {"type": "boolean"}
+    assert "optional" not in entry["required"]
+
+    deployment = (CHART / "templates" / "agent-deployment.yaml").read_text(encoding="utf-8")
+    assert "{{- if .optional }}" in deployment
+    helpers = (CHART / "templates" / "_helpers.tpl").read_text(encoding="utf-8")
+    admin_token = helpers.split('define "ushabti.adminTokenEnv"')[1].split(
+        "{{- end }}\n{{- end }}"
+    )[0]
+    assert "optional" not in admin_token
+
+
+def test_the_test_values_render_an_optional_secret_reference() -> None:
+    entries = [
+        entry
+        for path in CI_VALUES
+        for entry in (values(path).get("agent") or {}).get("secretEnv") or []
+    ]
+    assert any(entry.get("optional") is True for entry in entries)
+    assert any(not entry.get("optional", False) for entry in entries)

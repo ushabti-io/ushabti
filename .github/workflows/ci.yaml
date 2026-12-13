@@ -120,6 +120,18 @@ jobs:
           helm template ushabti deploy/helm/ushabti \
             --values deploy/helm/ushabti/ci/servicemonitor-values.yaml > /dev/null
 
+      # An optional secretEnv entry renders optional: true, and a required one
+      # renders nothing new.
+      - name: Render optional Secret references only where asked
+        run: |
+          helm template ushabti deploy/helm/ushabti \
+            --values deploy/helm/ushabti/ci/solo-values.yaml | grep -q "optional: true"
+          if helm template ushabti deploy/helm/ushabti \
+              --values deploy/helm/ushabti/ci/overseen-values.yaml | grep -q "optional:"; then
+            echo "::error::a required Secret reference rendered optional"
+            exit 1
+          fi
+
       # The chart ships no spell, so the default values must fail and say why.
       - name: Refuse to render the chart without a spell
         run: |

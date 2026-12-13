@@ -176,6 +176,16 @@ def test_only_the_sdk_can_be_uploaded_to_pypi() -> None:
     assert "--all-packages --no-sources" not in release
 
 
+def test_releases_push_images_for_amd64_and_arm64() -> None:
+    release = (REPO / ".github" / "workflows" / "release.yaml").read_text(encoding="utf-8")
+    assert "PLATFORMS: linux/amd64,linux/arm64" in release
+    assert '--platform "$PLATFORMS"' in release
+    assert "--push" in release
+    assert "amd64 only" not in release
+    ci = (REPO / ".github" / "workflows" / "ci.yaml").read_text(encoding="utf-8")
+    assert "--platform" not in ci, "pull requests build for the runner's platform only"
+
+
 # These hold only while SCAFFOLD.md is kept in the repository.
 
 SCAFFOLD = REPO / "SCAFFOLD.md"

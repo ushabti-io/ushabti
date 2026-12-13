@@ -956,7 +956,7 @@
           },
           "refId": "A",
           "queryType": "range",
-          "expr": "{namespace=~\"$namespace\", pod=~\"$ushabti-[a-z0-9]+-[a-z0-9]+\"} | json | event =~ \"observation|isfet|omen|in_balance|summons|proposal|verdict|action|vigil_tick\""
+          "expr": "{namespace=~\"$namespace\", pod=~\"($ushabti)-[a-z0-9]+-[a-z0-9]+\"} | json | event =~ \"observation|isfet|omen|in_balance|summons|proposal|verdict|action|vigil_tick\""
         }
       ]
     }

@@ -15,29 +15,24 @@ from pathlib import Path
 
 CHART = Path(__file__).resolve().parents[1] / "deploy" / "helm" / "ushabti" / "Chart.yaml"
 
-PEP440 = re.compile(
-    r"^(?P<release>\d+\.\d+\.\d+)"
-    r"(?:(?P<pre>a|b|rc)(?P<pre_n>\d+))?"
-    r"(?:\.dev(?P<dev>\d+))?$"
-)
-PRE_NAMES = {"a": "alpha", "b": "beta", "rc": "rc"}
+PEP440 = re.compile(r"^(?P<release>\d+\.\d+\.\d+)(?:\.dev(?P<dev>\d+))?$")
+"""The version forms this project releases: X.Y.Z and X.Y.Z.devN.
+
+Alpha, beta, and release candidate versions are refused on purpose. Their
+PEP 440 order cannot be kept by a plain SemVer spelling: 1.2.3.dev2 comes
+before 1.2.3a1, but 1.2.3-dev.2 sorts after 1.2.3-alpha.1, and a chart
+version that goes backwards is one Helm and Flux may never pick up. Add an
+order-preserving spelling, with tests for the order, before releasing one.
+"""
 
 
 def chart_version(version: str) -> str:
-    """The SemVer 2 chart version for a PEP 440 package version."""
+    """The SemVer 2 chart version for a package version: X.Y.Z.devN becomes X.Y.Z-dev.N."""
     match = PEP440.match(version)
     if match is None:
-        raise ValueError(
-            f"{version!r} is not a version this script knows: "
-            "use X.Y.Z with an optional aN, bN, or rcN and an optional .devN"
-        )
-    parts: list[str] = []
-    if match["pre"]:
-        parts += [PRE_NAMES[match["pre"]], match["pre_n"]]
-    if match["dev"]:
-        parts += ["dev", match["dev"]]
+        raise ValueError(f"{version!r} is not a version this script knows: use X.Y.Z or X.Y.Z.devN")
     release = match["release"]
-    return f"{release}-{'.'.join(parts)}" if parts else release
+    return f"{release}-dev.{match['dev']}" if match["dev"] else release
 
 
 def chart_fields(text: str) -> dict[str, str]:

@@ -39,10 +39,7 @@ def package_version() -> str:
     [
         ("0.1.0", "0.1.0"),
         ("0.1.0.dev2", "0.1.0-dev.2"),
-        ("1.2.3a1", "1.2.3-alpha.1"),
-        ("1.2.3b4", "1.2.3-beta.4"),
-        ("1.2.3rc2", "1.2.3-rc.2"),
-        ("1.2.3rc2.dev1", "1.2.3-rc.2.dev.1"),
+        ("1.20.3.dev15", "1.20.3-dev.15"),
     ],
 )
 def test_a_package_version_becomes_a_semver_chart_version(
@@ -51,10 +48,37 @@ def test_a_package_version_becomes_a_semver_chart_version(
     assert script.chart_version(version) == expected
 
 
-@pytest.mark.parametrize("version", ["0.1", "v0.1.0", "0.1.0.post1", "0.1.0-dev.2", ""])
+@pytest.mark.parametrize(
+    "version",
+    ["0.1", "v0.1.0", "0.1.0.post1", "0.1.0-dev.2", "1.2.3a1", "1.2.3b1", "1.2.3rc2.dev1", ""],
+)
 def test_an_unknown_version_form_is_refused(script: ModuleType, version: str) -> None:
     with pytest.raises(ValueError, match="not a version"):
         script.chart_version(version)
+
+
+def semver_key(version: str) -> tuple[tuple[int, ...], int, tuple[tuple[int, int | str], ...]]:
+    """SemVer 2 precedence for the forms used here, as a sort key."""
+    release, _, pre = version.partition("-")
+    numbers = tuple(int(part) for part in release.split("."))
+    if not pre:
+        return numbers, 1, ()
+    identifiers = tuple((0, int(part)) if part.isdigit() else (1, part) for part in pre.split("."))
+    return numbers, 0, identifiers
+
+
+def test_semver_key_follows_the_spec() -> None:
+    # The examples from section 11 of semver.org.
+    ordered = ["1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-beta", "1.0.0-beta.2", "1.0.0"]
+    assert sorted(ordered, key=semver_key) == ordered
+    assert semver_key("1.0.0-dev.10") > semver_key("1.0.0-dev.9")
+
+
+def test_chart_versions_keep_the_order_of_package_versions(script: ModuleType) -> None:
+    releases = ["0.1.0.dev2", "0.1.0.dev3", "0.1.0.dev10", "0.1.0", "0.1.1.dev0", "0.2.0"]
+    charts = [script.chart_version(version) for version in releases]
+    assert sorted(charts, key=semver_key) == charts
+    assert len(set(charts)) == len(charts)
 
 
 def test_the_chart_carries_the_package_version(script: ModuleType) -> None:

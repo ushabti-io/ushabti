@@ -1,9 +1,9 @@
-"""The Kubernetes read implements, answered by a fake cluster."""
+"""The Kubernetes implements, answered by a fake cluster."""
 
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
 import pytest
@@ -13,7 +13,15 @@ from sdk_testkit import weighed
 from ushabti import Field, FieldKind, ImplementKind, MissingExtraError, Verdict, default_registry
 from ushabti.errors import ImplementError, UnweighedWriteError
 from ushabti.implements import Implement
-from ushabti.implements.kubernetes import Cluster, GetDeployment, ListPods, _connect, implements
+from ushabti.implements.kubernetes import (
+    Cluster,
+    GetDeployment,
+    ListPods,
+    RestartDeployment,
+    ScaleDeployment,
+    _connect,
+    implements,
+)
 from ushabti.maat import Comparison, Condition
 
 k8s = pytest.importorskip("kubernetes.aio.client")
@@ -57,6 +65,25 @@ class FakeCluster:
         if self.error is not None:
             raise self.error
         return self.deployment
+
+    async def patch_namespaced_deployment(
+        self, name: str, namespace: str, body: Any, **options: Any
+    ) -> Any:
+        self.calls.append(("patch_namespaced_deployment", (name, namespace, body), options))
+        if self.error is not None:
+            raise self.error
+        return self.deployment
+
+    async def patch_namespaced_deployment_scale(
+        self, name: str, namespace: str, body: Any, **options: Any
+    ) -> Any:
+        self.calls.append(("patch_namespaced_deployment_scale", (name, namespace, body), options))
+        if self.error is not None:
+            raise self.error
+        return k8s.V1Scale(
+            metadata=k8s.V1ObjectMeta(name=name, namespace=namespace),
+            spec=k8s.V1ScaleSpec(replicas=body["spec"]["replicas"]),
+        )
 
 
 def list_pods(cluster: FakeCluster) -> ListPods:
@@ -446,6 +473,21 @@ def test_a_context_is_only_valid_on_a_kubernetes_field() -> None:
         Field(name="pve", kind=FieldKind.PROXMOX, context="homelab")
 
 
+def test_replica_bounds_default_to_one_and_ten_and_belong_to_kubernetes_fields() -> None:
+    assert HOMELAB.replica_bounds == (1, 10)
+    assert Field(name="a", kind=FieldKind.KUBERNETES, max_replicas=4).replica_bounds == (1, 4)
+    with pytest.raises(ValueError, match=r"min_replicas \(5\) is greater than max_replicas \(4\)"):
+        Field(name="a", kind=FieldKind.KUBERNETES, min_replicas=5, max_replicas=4)
+    with pytest.raises(
+        ValueError, match=r"min_replicas \(11\) is greater than max_replicas \(10\)"
+    ):
+        Field(name="a", kind=FieldKind.KUBERNETES, min_replicas=11)
+    with pytest.raises(ValueError, match="only valid when kind is kubernetes"):
+        Field(name="a", kind=FieldKind.SERVICE, min_replicas=1)
+    with pytest.raises(ValueError, match="greater than 0"):
+        Field(name="a", kind=FieldKind.KUBERNETES, max_replicas=0)
+
+
 # Failures
 
 
@@ -650,3 +692,180 @@ async def test_ages_come_from_the_clock_and_a_naive_timestamp_is_utc() -> None:
         {"namespace": "default"}, field=HOMELAB
     )
     assert [row["age_seconds"] for row in rows(obj(result)["pods"])] == [90, 90, None, 0]
+
+
+# The writes
+
+
+PATCH_OPTIONS = {
+    "field_manager": "ushabti",
+    "_content_type": "application/merge-patch+json",
+    "_request_timeout": 15.0,
+}
+RESTART_BODY = {
+    "spec": {
+        "template": {
+            "metadata": {
+                "annotations": {"kubectl.kubernetes.io/restartedAt": "2026-11-13T12:00:00Z"}
+            }
+        }
+    }
+}
+
+
+def restart(cluster: FakeCluster) -> RestartDeployment:
+    return RestartDeployment(connect=cluster.connect, clock=lambda: NOW)
+
+
+def scale(cluster: FakeCluster) -> ScaleDeployment:
+    return ScaleDeployment(connect=cluster.connect, clock=lambda: NOW)
+
+
+async def test_a_restart_sends_only_the_restart_annotation_as_a_merge_patch() -> None:
+    cluster = FakeCluster(deployment=deployment(generation=8))
+    result = await restart(cluster).run(
+        {"namespace": "default", "name": "web"},
+        field=HOMELAB,
+        weighed=weighed("kubernetes.restart_deployment"),
+    )
+    assert cluster.calls == [
+        ("patch_namespaced_deployment", ("web", "default", RESTART_BODY), PATCH_OPTIONS)
+    ]
+    assert result == {"namespace": "default", "name": "web", "patch": RESTART_BODY, "generation": 8}
+    assert cluster.open == 0
+
+
+async def test_the_restart_time_is_utc_whatever_zone_the_clock_gives() -> None:
+    later = NOW.astimezone(timezone(timedelta(hours=2)))
+    implement = RestartDeployment(connect=FakeCluster().connect, clock=lambda: later)
+    preview = obj(implement.preview({"namespace": "default", "name": "web"}, HOMELAB))
+    assert preview["patch"] == RESTART_BODY
+
+
+async def test_a_scale_patches_the_scale_subresource_with_the_count_alone() -> None:
+    cluster = FakeCluster()
+    result = await scale(cluster).run(
+        {"namespace": "monitoring", "name": "web", "replicas": 3},
+        field=HOMELAB,
+        weighed=weighed("kubernetes.scale_deployment"),
+    )
+    body = {"spec": {"replicas": 3}}
+    assert cluster.calls == [
+        ("patch_namespaced_deployment_scale", ("web", "monitoring", body), PATCH_OPTIONS)
+    ]
+    assert result == {"namespace": "monitoring", "name": "web", "patch": body, "replicas": 3}
+
+
+@pytest.mark.parametrize("replicas", [1, 10])
+async def test_a_scale_to_either_default_bound_is_sent(replicas: int) -> None:
+    cluster = FakeCluster()
+    await scale(cluster).run(
+        {"namespace": "default", "name": "web", "replicas": replicas},
+        field=HOMELAB,
+        weighed=weighed("kubernetes.scale_deployment"),
+    )
+    assert len(cluster.calls) == 1
+
+
+@pytest.mark.parametrize("replicas", [0, 11, 100])
+async def test_a_scale_outside_the_default_bounds_is_refused_before_any_call(
+    replicas: int,
+) -> None:
+    cluster = FakeCluster()
+    with pytest.raises(ImplementError, match=f"{replicas} replicas is outside field homelab's"):
+        await scale(cluster).run(
+            {"namespace": "default", "name": "web", "replicas": replicas},
+            field=HOMELAB,
+            weighed=weighed("kubernetes.scale_deployment"),
+        )
+    assert cluster.calls == []
+    assert cluster.open == 0
+
+
+async def test_the_field_sets_its_own_bounds_including_zero() -> None:
+    field = Field(
+        name="lab",
+        kind=FieldKind.KUBERNETES,
+        namespaces=("default",),
+        min_replicas=0,
+        max_replicas=3,
+    )
+    cluster = FakeCluster()
+    implement = scale(cluster)
+    await implement.run(
+        {"namespace": "default", "name": "web", "replicas": 0},
+        field=field,
+        weighed=weighed("kubernetes.scale_deployment"),
+    )
+    with pytest.raises(ImplementError, match="outside field lab's bounds, 0 to 3"):
+        implement.preview({"namespace": "default", "name": "web", "replicas": 4}, field)
+    assert len(cluster.calls) == 1
+
+
+@pytest.mark.parametrize("replicas", [True, 2.5, "3", None])
+async def test_a_scale_needs_a_whole_number(replicas: JsonValue) -> None:
+    with pytest.raises(ImplementError, match="replicas must be a whole number"):
+        scale(FakeCluster()).preview(
+            {"namespace": "default", "name": "web", "replicas": replicas}, HOMELAB
+        )
+
+
+@pytest.mark.parametrize("implement", [restart, scale], ids=["restart", "scale"])
+async def test_a_write_outside_the_fields_namespaces_is_refused_before_any_call(
+    implement: Any,
+) -> None:
+    cluster = FakeCluster()
+    write = implement(cluster)
+    with pytest.raises(ImplementError, match="kube-system is not one of field homelab's"):
+        await write.run(
+            {"namespace": "kube-system", "name": "coredns", "replicas": 2},
+            field=HOMELAB,
+            weighed=weighed(write.name),
+        )
+    assert cluster.calls == []
+    assert cluster.open == 0
+
+
+@pytest.mark.parametrize("implement", [restart, scale], ids=["restart", "scale"])
+async def test_a_write_without_a_pass_verdict_never_reaches_the_cluster(implement: Any) -> None:
+    cluster = FakeCluster()
+    write = implement(cluster)
+    arguments: dict[str, JsonValue] = {"namespace": "default", "name": "web", "replicas": 2}
+    for attempt in (None, weighed(write.name, Verdict.DRY_RUN), weighed("noop.write")):
+        with pytest.raises(UnweighedWriteError):
+            await write.run(arguments, field=HOMELAB, weighed=attempt)
+    assert cluster.calls == []
+    assert cluster.open == 0
+
+
+async def test_a_preview_is_exactly_what_the_run_sends_and_reaches_nothing() -> None:
+    cluster = FakeCluster(deployment=deployment())
+    arguments: dict[str, JsonValue] = {"namespace": "default", "name": "web"}
+    preview = obj(restart(cluster).preview(arguments, HOMELAB))
+    assert cluster.calls == []
+    assert cluster.open == 0
+    assert preview == {
+        "namespace": "default",
+        "name": "web",
+        "content_type": "application/merge-patch+json",
+        "patch": RESTART_BODY,
+    }
+    await restart(cluster).run(
+        arguments, field=HOMELAB, weighed=weighed("kubernetes.restart_deployment")
+    )
+    assert cluster.calls[0][1][2] == preview["patch"]
+
+
+async def test_a_refused_write_is_explained_with_the_api_message() -> None:
+    error = k8s.ApiException(status=403, reason="Forbidden")
+    error.body = (
+        b'{"message": "ValidatingAdmissionPolicy denied request: an ushabti may only '
+        b'restart a deployment"}'
+    )
+    cluster = FakeCluster(error=error)
+    with pytest.raises(ImplementError, match=r"HTTP 403 .*may only restart a deployment"):
+        await restart(cluster).run(
+            {"namespace": "default", "name": "web"},
+            field=HOMELAB,
+            weighed=weighed("kubernetes.restart_deployment"),
+        )

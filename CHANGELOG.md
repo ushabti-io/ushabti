@@ -6,6 +6,14 @@ has the steps. Entries name the pull request that made the change.
 
 ## Unreleased
 
+- SDK: `kubernetes.restart_deployment` and `kubernetes.scale_deployment` are
+  built. A restart sets only the pod template's
+  `kubectl.kubernetes.io/restartedAt` annotation; a scale patches
+  `deployments/scale` within the field's new `min_replicas` and
+  `max_replicas` (1 and 10 by default). Both refuse a namespace the field does
+  not list before any call. Implements gain `preview`, and a `DRY_RUN` verdict
+  now records the exact patch a write would have sent as `would_send`, or why
+  it would fail as `would_fail` (#48).
 - Helm: with `agent.rbac.allowWrite: true`, the chart installs
   ValidatingAdmissionPolicies that let the ushabti's ServiceAccount change a
   deployment in one way only, the `kubectl.kubernetes.io/restartedAt`

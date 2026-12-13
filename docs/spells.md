@@ -77,6 +77,8 @@ A target an ushabti tends: a K3s cluster, a namespace, a Proxmox node, a service
 | `kind` | one of `kubernetes`, `proxmox`, `prometheus`, `service` | **required** | What the field is: `kubernetes`, `proxmox`, `prometheus`, or `service`. |
 | `namespaces` | list of strings | `[]` | Kubernetes namespaces to tend. The Kubernetes implements refuse any other namespace. Only valid when `kind` is `kubernetes`. |
 | `context` | string | none | Kubeconfig context to reach the cluster through when the ushabti runs outside it. Inside a cluster the pod's service account is used and this is ignored. Only valid when `kind` is `kubernetes`. |
+| `min_replicas` | integer, at least 0 | none | Fewest replicas `kubernetes.scale_deployment` may set. Default 1, so a deployment is never scaled to nothing unless this says 0. The chart's admission policy has its own bound, `agent.rbac.scale`. Only valid when `kind` is `kubernetes`. |
+| `max_replicas` | integer, greater than 0 | none | Most replicas `kubernetes.scale_deployment` may set. Default 10. Only valid when `kind` is `kubernetes`. |
 | `nodes` | list of strings | `[]` | Proxmox node names to tend. Only valid when `kind` is `proxmox`. |
 | `endpoint` | string | none | Base URL of the field, usually an environment reference such as `${PROMETHEUS_URL}`. |
 
@@ -204,8 +206,8 @@ weighing.
 | `noop.write` | `write` | Pretend to change something. Changes nothing real. | ready |
 | `kubernetes.list_pods` | `read` | List the pods in a namespace with their phase and readiness. Returns each pod, the count, `not_ready` (pods that are not running with every container ready, finished jobs excluded), the total restarts, and the reasons containers are waiting or have failed, such as CrashLoopBackOff. | ready |
 | `kubernetes.get_deployment` | `read` | Get one deployment with its desired and ready replica counts. Returns the counts under `replicas`, `missing` (desired minus ready), whether it is `ready`, its conditions, and the images it runs. | ready |
-| `kubernetes.restart_deployment` | `write` | Restart a deployment by rolling its pods. | scaffold stub, not implemented yet |
-| `kubernetes.scale_deployment` | `write` | Set the replica count of a deployment. | scaffold stub, not implemented yet |
+| `kubernetes.restart_deployment` | `write` | Restart a deployment by rolling its pods, as `kubectl rollout restart` does. Sets the pod template's kubectl.kubernetes.io/restartedAt annotation to now and changes nothing else. Returns the patch that was sent. | ready |
+| `kubernetes.scale_deployment` | `write` | Set the replica count of a deployment through its scale subresource. The count must be within the field's min_replicas and max_replicas (1 and 10 unless the spell says otherwise). Returns the patch that was sent and the replica count the cluster now asks for. | ready |
 | `proxmox.node_status` | `read` | Get the status of a Proxmox node: uptime, CPU, memory, storage. | scaffold stub, not implemented yet |
 | `proxmox.list_vms` | `read` | List the virtual machines on a Proxmox node with their state. | scaffold stub, not implemented yet |
 | `proxmox.start_vm` | `write` | Start a stopped virtual machine on a Proxmox node. | scaffold stub, not implemented yet |

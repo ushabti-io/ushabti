@@ -13,10 +13,9 @@ local servers such as Ollama and vLLM. The first target is a homelab: K3s on
 Proxmox, with Prometheus metrics.
 
 > **Status: scaffold.** The interfaces, data models, wiring, safety gate, audit
-> log, and tests are real. The Prometheus implements and the Kubernetes read
-> implements work against real systems. The Kubernetes write implements and the
-> Proxmox implements are declared stubs that raise `NotImplementedError`. See
-> [Status](#status).
+> log, and tests are real. The Prometheus implements and the Kubernetes
+> implements work against real systems. The Proxmox implements are declared
+> stubs that raise `NotImplementedError`. See [Status](#status).
 
 ## The name
 
@@ -209,10 +208,13 @@ and
 [`examples/spells/workloads-watcher.yaml`](examples/spells/workloads-watcher.yaml)
 show.
 
-What is a stub: the Kubernetes write implements and the `proxmox.*`
-implements. Each is declared with its kind and its parameters, and raises
-`NotImplementedError`. Until they are built, an ushabti can observe and reason,
-but cannot act.
+An ushabti can also act on a cluster: `kubernetes.restart_deployment` and
+`kubernetes.scale_deployment` are built, behind the weighing and, on
+Kubernetes, the chart's admission policy. Every spell still starts on
+`dry_run: true`, which records the exact patch each write would have sent.
+
+What is a stub: the `proxmox.*` implements. Each is declared with its kind and
+its parameters, and raises `NotImplementedError`.
 
 The quick start builds the images locally, so it always runs the code you have
 checked out. Each release also pushes them to `ghcr.io/ushabti-io`, tagged with

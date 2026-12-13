@@ -1,11 +1,14 @@
 """A field: a target an ushabti tends."""
 
 from enum import StrEnum
-from typing import Self
+from typing import Final, Self
 
-from pydantic import model_validator
+from pydantic import NonNegativeInt, PositiveInt, model_validator
 
 from ushabti._base import Name, StrictModel
+
+DEFAULT_MIN_REPLICAS: Final = 1
+DEFAULT_MAX_REPLICAS: Final = 10
 
 
 class FieldKind(StrEnum):
@@ -33,6 +36,16 @@ class Field(StrictModel):
     it. Inside a cluster the pod's service account is used and this is ignored. Only
     valid when `kind` is `kubernetes`."""
 
+    min_replicas: NonNegativeInt | None = None
+    """Fewest replicas `kubernetes.scale_deployment` may set. Default 1, so a
+    deployment is never scaled to nothing unless this says 0. The chart's
+    admission policy has its own bound, `agent.rbac.scale`. Only valid when
+    `kind` is `kubernetes`."""
+
+    max_replicas: PositiveInt | None = None
+    """Most replicas `kubernetes.scale_deployment` may set. Default 10. Only valid
+    when `kind` is `kubernetes`."""
+
     nodes: tuple[str, ...] = ()
     """Proxmox node names to tend. Only valid when `kind` is `proxmox`."""
 
@@ -47,4 +60,18 @@ class Field(StrictModel):
             raise ValueError("nodes is only valid when kind is proxmox")
         if self.context is not None and self.kind is not FieldKind.KUBERNETES:
             raise ValueError("context is only valid when kind is kubernetes")
+        if self.kind is not FieldKind.KUBERNETES and (
+            self.min_replicas is not None or self.max_replicas is not None
+        ):
+            raise ValueError("min_replicas and max_replicas are only valid when kind is kubernetes")
+        if self.replica_bounds[0] > self.replica_bounds[1]:
+            low, high = self.replica_bounds
+            raise ValueError(f"min_replicas ({low}) is greater than max_replicas ({high})")
         return self
+
+    @property
+    def replica_bounds(self) -> tuple[int, int]:
+        """The fewest and most replicas a scale may set, with the defaults filled in."""
+        low = DEFAULT_MIN_REPLICAS if self.min_replicas is None else self.min_replicas
+        high = DEFAULT_MAX_REPLICAS if self.max_replicas is None else self.max_replicas
+        return low, high

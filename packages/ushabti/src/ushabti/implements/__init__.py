@@ -84,6 +84,16 @@ class Implement(ABC):
     async def _run(self, arguments: Mapping[str, JsonValue], field: Field | None) -> JsonValue:
         """Do the work. Never call this directly: go through ``run``."""
 
+    def preview(self, arguments: Mapping[str, JsonValue], field: Field | None) -> JsonValue:
+        """What a write would send, worked out without sending anything.
+
+        The runtime records it with a ``DRY_RUN`` verdict, so Papyrus shows the
+        exact change that was not made. It must not reach anything, so it needs
+        no verdict. ``None`` means the implement cannot say. An ``ImplementError``
+        means the call would be refused.
+        """
+        return None
+
     def spec(self) -> ImplementSpec:
         """The description of this implement that a model sees."""
         return ImplementSpec(

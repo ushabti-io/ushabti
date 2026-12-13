@@ -18,7 +18,9 @@ from agent_testkit import (
 from ushabti import (
     Completion,
     DefaultWeighing,
+    ImplementRegistry,
     ImplementSpec,
+    JsonlPapyrus,
     Message,
     ModelError,
     PapyrusEntry,
@@ -32,6 +34,8 @@ from ushabti import (
     WeighingRequest,
     WeighingResult,
 )
+from ushabti.implements.kubernetes import RestartDeployment, ScaleDeployment
+from ushabti.implements.noop import NoopRead
 from ushabti.models.fake import FakeProvider
 from ushabti_agent.runtime import Ushabti
 
@@ -752,3 +756,105 @@ async def test_run_survives_a_tick_that_raises(tmp_path: Path) -> None:
     stop.set()
     await asyncio.wait_for(running, timeout=5)
     assert attempts >= 2
+
+
+# A dry run records what it would have sent
+
+
+def kubernetes_world(
+    tmp_path: Path, *calls: ToolCall
+) -> tuple[Ushabti, JsonlPapyrus, FakeProvider]:
+    spell = make_spell(
+        fields=[{"name": "lab", "kind": "kubernetes", "namespaces": ["default"]}],
+        implements=["noop.read", "kubernetes.restart_deployment", "kubernetes.scale_deployment"],
+        maat=[],
+    )
+    papyrus = JsonlPapyrus(tmp_path / "papyrus.jsonl")
+    provider = FakeProvider([proposing(*calls), DONE])
+    ushabti = Ushabti(
+        spell,
+        papyrus=papyrus,
+        provider=provider,
+        registry=ImplementRegistry(
+            [NoopRead(), RestartDeployment(clock=lambda: AT), ScaleDeployment()]
+        ),
+        clock=Clock(),
+    )
+    return ushabti, papyrus, provider
+
+
+def lab_summons() -> Summons:
+    return Summons(
+        id="op-1", source=SummonsSource.OPERATOR, reason="Fix web.", field="lab", created_at=AT
+    )
+
+
+async def test_a_dry_run_records_the_exact_patch_it_would_have_sent(tmp_path: Path) -> None:
+    restart = ToolCall(
+        id="call-1",
+        name="kubernetes.restart_deployment",
+        arguments={"namespace": "default", "name": "web"},
+    )
+    scale = ToolCall(
+        id="call-2",
+        name="kubernetes.scale_deployment",
+        arguments={"namespace": "default", "name": "web", "replicas": 3},
+    )
+    ushabti, papyrus, _ = kubernetes_world(tmp_path, restart, scale)
+    ushabti.submit(lab_summons())
+
+    (answered,) = await ushabti.answer_pending()
+
+    verdicts = [entry for entry in papyrus.entries() if entry.event is PapyrusEvent.VERDICT]
+    assert [entry.verdict for entry in verdicts] == [Verdict.DRY_RUN, Verdict.DRY_RUN]
+    assert verdicts[0].payload["would_send"] == {
+        "namespace": "default",
+        "name": "web",
+        "content_type": "application/merge-patch+json",
+        "patch": {
+            "spec": {
+                "template": {
+                    "metadata": {
+                        "annotations": {"kubectl.kubernetes.io/restartedAt": "2026-01-02T03:04:05Z"}
+                    }
+                }
+            }
+        },
+    }
+    assert verdicts[1].payload["would_send"] == {
+        "namespace": "default",
+        "name": "web",
+        "content_type": "application/merge-patch+json",
+        "patch": {"spec": {"replicas": 3}},
+    }
+    assert not [entry for entry in papyrus.entries() if entry.event is PapyrusEvent.ACTION]
+    assert answered.detail == "verdicts: 2 DRY_RUN"
+
+
+async def test_a_dry_run_that_would_be_refused_says_so_to_the_model(tmp_path: Path) -> None:
+    outside = ToolCall(
+        id="call-1",
+        name="kubernetes.restart_deployment",
+        arguments={"namespace": "kube-system", "name": "coredns"},
+    )
+    too_many = ToolCall(
+        id="call-2",
+        name="kubernetes.scale_deployment",
+        arguments={"namespace": "default", "name": "web", "replicas": 50},
+    )
+    ushabti, papyrus, provider = kubernetes_world(tmp_path, outside, too_many)
+    ushabti.submit(lab_summons())
+
+    await ushabti.answer_pending()
+
+    verdicts = [entry for entry in papyrus.entries() if entry.event is PapyrusEvent.VERDICT]
+    assert "would_send" not in verdicts[0].payload
+    assert "kube-system is not one of field lab's namespaces" in str(
+        verdicts[0].payload["would_fail"]
+    )
+    assert "50 replicas is outside field lab's bounds, 1 to 10" in str(
+        verdicts[1].payload["would_fail"]
+    )
+    replies = [m for m in provider.requests[-1].messages if m.tool_call_id is not None]
+    assert all(reply.is_error for reply in replies)
+    assert str(replies[0].content).startswith("Dry run: the call would fail, and was not run.")

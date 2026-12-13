@@ -58,7 +58,7 @@ def relative_links() -> list[tuple[Path, str]]:
 
 def test_every_page_exists() -> None:
     names = {page.name for page in DOCS.glob("*.md")}
-    assert names == {"glossary.md", "architecture.md", "safety.md", "spells.md"}
+    assert names == {"glossary.md", "architecture.md", "safety.md", "spells.md", "first-vigil.md"}
     for page in PAGES:
         assert page.exists(), page
 

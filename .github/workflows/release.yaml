@@ -18,8 +18,10 @@
 # packages carry the "Private :: Do Not Upload" classifier, so PyPI would
 # refuse them.
 #
-# To release, set the same version in all three pyproject.toml files, commit,
-# and push a tag that matches it, such as v0.1.0. See CONTRIBUTING.md.
+# To release, set the same version in all three pyproject.toml files and in
+# the Helm chart's appVersion, set the chart's version to the SemVer form that
+# scripts/chart_version.py prints, commit, and push a tag that matches, such as
+# v0.1.0. See CONTRIBUTING.md.
 #
 # Images are pushed to the GitHub Container Registry for linux/amd64 only.
 # Publishing to Docker Hub or for more platforms is left for later.
@@ -76,6 +78,9 @@ jobs:
               exit 1
             fi
           done
+
+      - name: Check that the tag matches the Helm chart
+        run: uv run --no-project python scripts/chart_version.py --check "${GITHUB_REF_NAME#v}"
 
       - name: Install
         run: uv sync --all-packages --locked

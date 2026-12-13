@@ -169,6 +169,7 @@ These hold out of the box. Each one must be loosened on purpose, and
 - [Architecture](docs/architecture.md): how the pieces fit, and each step of the loop.
 - [Safety](docs/safety.md): every rule of the weighing, every default, and how to loosen each.
 - [Spells](docs/spells.md): the `spell.yaml` reference.
+- [The first vigil](docs/first-vigil.md): what one ushabti found on a real cluster, and what the chart got wrong there.
 - [Contributing](CONTRIBUTING.md), [Security](SECURITY.md), and the
   [Code of Conduct](CODE_OF_CONDUCT.md).
 - [AGENTS.md](AGENTS.md): the working rules for coding agents.

@@ -45,7 +45,7 @@ What each verdict does:
 | Verdict | What happens |
 |---|---|
 | `PASS` | The implement runs. Its result or its failure is recorded. |
-| `DRY_RUN` | The call is recorded and not run. |
+| `DRY_RUN` | The call is recorded and not run. A write implement that can say what it would send, such as the Kubernetes ones, adds it to the record as `would_send`, or `would_fail` with the reason it would be refused. |
 | `NEEDS_APPROVAL` | The call is recorded and not run. The summons (the unit of work) ends in the state `escalated`, visible at `GET /summons/{id}`. |
 | `REJECT` | The call is recorded with the reason and not run. |
 
@@ -197,7 +197,38 @@ have been made.
 7. Set an admin token, so the ushabti can be halted.
 
 Before step 2, run with `dry_run: true` for a while and read Papyrus. Every
-`DRY_RUN` verdict is something the ushabti would have done.
+`DRY_RUN` verdict is something the ushabti would have done, and for the
+Kubernetes writes its `would_send` is the exact patch:
+
+```json
+{"event": "verdict", "verdict": "DRY_RUN", "payload": {
+  "implement": "kubernetes.scale_deployment",
+  "arguments": {"namespace": "default", "name": "web", "replicas": 3},
+  "would_send": {"namespace": "default", "name": "web",
+    "content_type": "application/merge-patch+json",
+    "patch": {"spec": {"replicas": 3}}}}}
+```
+
+## The Kubernetes writes
+
+`kubernetes.restart_deployment` and `kubernetes.scale_deployment` change as
+little as they can, so that each patch is one the admission policy admits.
+
+- A restart sends a merge patch that sets one key, the pod template's
+  `kubectl.kubernetes.io/restartedAt` annotation, to the current time.
+- A scale sends a merge patch of `spec.replicas` to the `deployments/scale`
+  subresource, never to the deployment itself.
+- Both name `ushabti` as their field manager, so `managedFields` shows which
+  changes were the ushabti's.
+- Both refuse, before they open a connection, a namespace the field does not
+  list. A scale also refuses a count outside the field's `min_replicas` and
+  `max_replicas`, 1 and 10 unless the spell says otherwise. These bounds are
+  the spell's. The chart's `agent.rbac.scale` bounds are the cluster's, and
+  hold even if the agent is wrong. Keep the spell's within the chart's.
+
+The agent does not know `agent.rbac.writeNamespaces`. A namespace the field
+lists but the chart does not grant is refused by RBAC, and the refusal is
+recorded as a failed action.
 
 ## The admission policy
 

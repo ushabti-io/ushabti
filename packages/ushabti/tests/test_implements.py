@@ -33,12 +33,14 @@ DECLARED = {
     "prometheus.query": ImplementKind.READ,
     "prometheus.query_range": ImplementKind.READ,
 }
-# The Prometheus implements and the Kubernetes reads are built. The rest are scaffold stubs.
+# The Prometheus and Kubernetes implements are built. The Proxmox ones are scaffold stubs.
 BUILT = {
     "prometheus.query",
     "prometheus.query_range",
     "kubernetes.list_pods",
     "kubernetes.get_deployment",
+    "kubernetes.restart_deployment",
+    "kubernetes.scale_deployment",
 }
 STUBS = {name: kind for name, kind in DECLARED.items() if name not in BUILT}
 
@@ -129,7 +131,7 @@ def test_every_declared_operation_has_its_kind() -> None:
     registry = default_registry()
     assert {name: registry.get(name).kind for name in DECLARED} == DECLARED
     assert set(registry.names()) == {*DECLARED, "noop.read", "noop.write"}
-    assert len(STUBS) == 5
+    assert len(STUBS) == 3
 
 
 @pytest.mark.parametrize("name", sorted(STUBS))

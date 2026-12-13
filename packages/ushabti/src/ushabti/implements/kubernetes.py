@@ -1,7 +1,7 @@
 """Kubernetes implements: pods and deployments through the Kubernetes API.
 
-The two read implements are built. The two write implements are still scaffold
-stubs. All four need the ``kubernetes`` extra: pip install "ushabti[kubernetes]".
+Two read implements and two write implements. All four need the ``kubernetes``
+extra: pip install "ushabti[kubernetes]".
 The extra is imported only when an implement runs, so the core imports without
 it.
 
@@ -24,11 +24,21 @@ Results are shaped for Ma'at conditions. ``kubernetes.list_pods`` exposes
 ready, so a spell can write ``expect: {path: not_ready, op: eq, value: 0}``.
 ``kubernetes.get_deployment`` exposes ``missing``, the desired replicas minus
 the ready ones.
+
+The writes change as little as they can, and only what the chart's admission
+policy admits. ``kubernetes.restart_deployment`` sets the pod template's
+``kubectl.kubernetes.io/restartedAt`` annotation, as ``kubectl rollout
+restart`` does. ``kubernetes.scale_deployment`` patches the ``deployments/scale``
+subresource, within the field's ``min_replicas`` and ``max_replicas``. Both
+refuse a namespace the field does not list, and a scale out of bounds, before
+any call, and both can say what they would send without sending it, so a dry
+run records the exact patch.
 """
 
 from __future__ import annotations
 
 import json
+from abc import abstractmethod
 from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
@@ -48,6 +58,15 @@ if TYPE_CHECKING:
 
 TIMEOUT_SECONDS: Final = 15.0
 _DETAIL_LIMIT: Final = 300
+
+RESTART_ANNOTATION: Final = "kubectl.kubernetes.io/restartedAt"
+"""The pod template annotation a restart sets, the same one ``kubectl rollout restart`` sets."""
+
+FIELD_MANAGER: Final = "ushabti"
+"""The field manager the writes name, so ``managedFields`` shows who changed what."""
+
+MERGE_PATCH: Final = "application/merge-patch+json"
+"""The patch type of both writes. The client would otherwise send a JSON Patch."""
 
 _NAMESPACE: dict[str, JsonValue] = {
     "type": "string",
@@ -72,7 +91,7 @@ Connect = Callable[[Field], AbstractAsyncContextManager[Cluster]]
 
 
 class _KubernetesImplement(Implement):
-    """What the Kubernetes reads share: the namespace check and the connection."""
+    """What the Kubernetes implements share: the namespace check and the connection."""
 
     kind: ClassVar[ImplementKind] = ImplementKind.READ
 
@@ -182,10 +201,37 @@ class GetDeployment(_KubernetesImplement):
         return _deployment(namespace, name, deployment, self._clock())
 
 
-class RestartDeployment(Implement):
-    name: ClassVar[str] = "kubernetes.restart_deployment"
+class _DeploymentWrite(_KubernetesImplement):
+    """A write to one deployment: worked out in full before anything is sent."""
+
     kind: ClassVar[ImplementKind] = ImplementKind.WRITE
-    description: ClassVar[str] = "Restart a deployment by rolling its pods."
+
+    def _patch(
+        self, arguments: Mapping[str, JsonValue], field: Field | None
+    ) -> tuple[Field, str, str, dict[str, JsonValue]]:
+        """The field, the namespace, the deployment, and the patch body to send."""
+        field, namespace = self._scope(arguments, field)
+        name = text_argument(self.name, arguments, "name")
+        return field, namespace, name, self._body(arguments, field)
+
+    @abstractmethod
+    def _body(self, arguments: Mapping[str, JsonValue], field: Field) -> dict[str, JsonValue]:
+        """The patch body. Raises ImplementError for arguments the field does not allow."""
+
+    def preview(self, arguments: Mapping[str, JsonValue], field: Field | None) -> JsonValue:
+        _, namespace, name, body = self._patch(arguments, field)
+        return {"namespace": namespace, "name": name, "content_type": MERGE_PATCH, "patch": body}
+
+
+class RestartDeployment(_DeploymentWrite):
+    """Roll a deployment's pods the way ``kubectl rollout restart`` does."""
+
+    name: ClassVar[str] = "kubernetes.restart_deployment"
+    description: ClassVar[str] = (
+        "Restart a deployment by rolling its pods, as `kubectl rollout restart` does. "
+        "Sets the pod template's kubectl.kubernetes.io/restartedAt annotation to now and "
+        "changes nothing else. Returns the patch that was sent."
+    )
     parameters: ClassVar[Mapping[str, JsonValue]] = {
         "type": "object",
         "properties": {"namespace": _NAMESPACE, "name": _DEPLOYMENT},
@@ -193,18 +239,43 @@ class RestartDeployment(Implement):
         "additionalProperties": False,
     }
 
+    def _body(self, arguments: Mapping[str, JsonValue], field: Field) -> dict[str, JsonValue]:
+        now = self._clock().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return {"spec": {"template": {"metadata": {"annotations": {RESTART_ANNOTATION: now}}}}}
+
     async def _run(self, arguments: Mapping[str, JsonValue], field: Field | None) -> JsonValue:
-        # TODO(scaffold): trigger a rolling restart of the deployment with the Kubernetes client.
-        raise NotImplementedError(
-            "kubernetes.restart_deployment is a scaffold stub: the rolling restart through "
-            "the Kubernetes client (the `kubernetes` extra) is not implemented yet"
-        )
+        field, namespace, name, body = self._patch(arguments, field)
+
+        async def request(cluster: Cluster) -> Any:
+            return await cluster.apps.patch_namespaced_deployment(
+                name,
+                namespace,
+                body,
+                field_manager=FIELD_MANAGER,
+                _content_type=MERGE_PATCH,
+                _request_timeout=TIMEOUT_SECONDS,
+            )
+
+        patched = await self._call(field, request)
+        metadata = getattr(patched, "metadata", None)
+        return {
+            "namespace": namespace,
+            "name": name,
+            "patch": body,
+            "generation": getattr(metadata, "generation", None),
+        }
 
 
-class ScaleDeployment(Implement):
+class ScaleDeployment(_DeploymentWrite):
+    """Set a deployment's replica count through its scale subresource, within bounds."""
+
     name: ClassVar[str] = "kubernetes.scale_deployment"
-    kind: ClassVar[ImplementKind] = ImplementKind.WRITE
-    description: ClassVar[str] = "Set the replica count of a deployment."
+    description: ClassVar[str] = (
+        "Set the replica count of a deployment through its scale subresource. The count "
+        "must be within the field's min_replicas and max_replicas (1 and 10 unless the "
+        "spell says otherwise). Returns the patch that was sent and the replica count "
+        "the cluster now asks for."
+    )
     parameters: ClassVar[Mapping[str, JsonValue]] = {
         "type": "object",
         "properties": {
@@ -213,19 +284,46 @@ class ScaleDeployment(Implement):
             "replicas": {
                 "type": "integer",
                 "minimum": 0,
-                "description": "Replica count to set.",
+                "description": "Replica count to set, within the field's bounds.",
             },
         },
         "required": ["namespace", "name", "replicas"],
         "additionalProperties": False,
     }
 
+    def _body(self, arguments: Mapping[str, JsonValue], field: Field) -> dict[str, JsonValue]:
+        replicas = arguments.get("replicas")
+        if isinstance(replicas, bool) or not isinstance(replicas, int):
+            raise ImplementError(f"{self.name}: replicas must be a whole number")
+        low, high = field.replica_bounds
+        if not low <= replicas <= high:
+            raise ImplementError(
+                f"{self.name}: {replicas} replicas is outside field {field.name}'s bounds, "
+                f"{low} to {high} (min_replicas and max_replicas)"
+            )
+        return {"spec": {"replicas": replicas}}
+
     async def _run(self, arguments: Mapping[str, JsonValue], field: Field | None) -> JsonValue:
-        # TODO(scaffold): set the deployment's replica count with the Kubernetes client.
-        raise NotImplementedError(
-            "kubernetes.scale_deployment is a scaffold stub: scaling a deployment through "
-            "the Kubernetes client (the `kubernetes` extra) is not implemented yet"
-        )
+        field, namespace, name, body = self._patch(arguments, field)
+
+        async def request(cluster: Cluster) -> Any:
+            return await cluster.apps.patch_namespaced_deployment_scale(
+                name,
+                namespace,
+                body,
+                field_manager=FIELD_MANAGER,
+                _content_type=MERGE_PATCH,
+                _request_timeout=TIMEOUT_SECONDS,
+            )
+
+        scaled = await self._call(field, request)
+        spec = getattr(scaled, "spec", None)
+        return {
+            "namespace": namespace,
+            "name": name,
+            "patch": body,
+            "replicas": getattr(spec, "replicas", None),
+        }
 
 
 def implements() -> tuple[Implement, ...]:

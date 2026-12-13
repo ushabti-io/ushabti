@@ -110,8 +110,8 @@ test pass. If a change touches one, say which and why.
   descriptions in [docs/spells.md](docs/spells.md).
 - Never hard-code a model ID. The one exception is the Anthropic provider's
   default in `models/anthropic.py`.
-- Five implements under `implements/`, the Kubernetes write ones and the Proxmox
-  ones, are scaffold stubs, marked `# TODO(scaffold):` and raising
+- Three implements under `implements/`, the Proxmox ones, are scaffold stubs,
+  marked `# TODO(scaffold):` and raising
   `NotImplementedError`. To build one, keep its `name`, `kind`, and
   `parameters`, write `_run`, and delete the marker.
 - `docs/spells.md` is generated. Do not edit it. After changing a model or an
@@ -187,10 +187,10 @@ Three tests compare the glossary, the diagrams, and the example spell with
 
 ## Known gaps
 
-- The Kubernetes write implements and the `proxmox.*` implements are stubs. The
-  `prometheus.*` implements and the Kubernetes read implements are real, so a
-  read-only vigil over metrics and over a cluster's workloads works today.
+- The `proxmox.*` implements are stubs. The `prometheus.*` and `kubernetes.*`
+  implements are real.
 - `NEEDS_APPROVAL` is recorded and exposed, and nothing more. There is no way
   to approve a call yet.
-- Before any spell runs with `dry_run: false` against a real cluster, the
-  admission policy in issue #2 has to exist.
+- A write implement can say what it would send: override `Implement.preview`.
+  It must reach nothing. The runtime records it as `would_send` with a
+  `DRY_RUN` verdict.

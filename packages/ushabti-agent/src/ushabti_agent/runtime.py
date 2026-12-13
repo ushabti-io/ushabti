@@ -53,6 +53,7 @@ from ushabti import (
     default_registry,
     select_entries,
 )
+from ushabti.errors import ImplementError
 from ushabti_agent import __version__
 
 _log = structlog.get_logger(__name__)
@@ -598,15 +599,35 @@ class Ushabti:
             "implement": call.name,
             "kind": None if kind is None else kind.value,
         }
+        verdict: dict[str, JsonValue] = {
+            **about,
+            "arguments": call.arguments,
+            "rule": weighed.rule,
+            "reason": weighed.reason,
+        }
+        refused: str | None = None
+        if weighed.verdict is Verdict.DRY_RUN and kind is ImplementKind.WRITE:
+            # A dry run records exactly what would have been sent. Working it out
+            # reaches nothing, so it needs no verdict of its own.
+            try:
+                would_send = self._registry.get(call.name).preview(
+                    call.arguments, self.spell.field_named(summons.field)
+                )
+            except ImplementError as error:
+                refused = str(error)
+                verdict["would_fail"] = refused
+            else:
+                if would_send is not None:
+                    verdict["would_send"] = would_send
         # The verdict is written before anything runs, so the log never trails an action.
-        self._record(
-            PapyrusEvent.VERDICT,
-            {**about, "arguments": call.arguments, "rule": weighed.rule, "reason": weighed.reason},
-            weighed.verdict,
-        )
+        self._record(PapyrusEvent.VERDICT, verdict, weighed.verdict)
         self.metrics.verdicts.labels(verdict=weighed.verdict.value).inc()
 
         if weighed.verdict is Verdict.DRY_RUN:
+            if refused is not None:
+                return weighed, Message.tool_result(
+                    call, f"Dry run: the call would fail, and was not run. {refused}", is_error=True
+                )
             return weighed, Message.tool_result(
                 call, f"Dry run: the call was recorded and not run. {weighed.reason}"
             )

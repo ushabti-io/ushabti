@@ -21,7 +21,6 @@
     "ushabti": {
       "description": "The ushabti to deploy. Each runs one spell.",
       "type": "array",
-      "minItems": 1,
       "items": {
         "type": "object",
         "required": ["name", "spell"],
@@ -35,7 +34,6 @@
     "spells": {
       "description": "Spells by name.",
       "type": "object",
-      "minProperties": 1,
       "additionalProperties": {"type": "object"}
     },
     "agent": {

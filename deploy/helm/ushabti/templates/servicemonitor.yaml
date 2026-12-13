@@ -8,7 +8,7 @@ apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
   name: {{ include "ushabti.fullname" . }}
-  namespace: {{ default .Release.Namespace $monitor.namespace }}
+  namespace: {{ default .Release.Namespace $monitor.namespace | quote }}
   labels:
     {{- include "ushabti.labels" . | nindent 4 }}
     {{- with $monitor.labels }}

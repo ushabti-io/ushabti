@@ -231,9 +231,24 @@ async def test_awaiting_calls_survive_a_restart_and_can_be_approved(tmp_path: Pa
     assert (awaiting.summons, awaiting.call, awaiting.field) == ("op-1", "call-1", "test-field")
     assert awaiting.arguments == {"action": "restart"}
 
+    restored = again.ushabti.summons("op-1")
+    assert restored is not None
+    assert restored.state is SummonsState.ESCALATED
+
     (decided,) = await again.ushabti.decide("op-1", approve=True)
     assert decided.verdict is Verdict.PASS
     assert again.write.calls == [{"action": "restart"}]
+    answered = again.ushabti.summons("op-1")
+    assert answered is not None
+    assert answered.state is SummonsState.ANSWERED
+    assert again.of("summons")[-1].payload["state"] == "answered"
+
+
+async def test_a_summons_with_nothing_waiting_is_not_restored(tmp_path: Path) -> None:
+    world = await escalated(tmp_path)
+    await world.ushabti.decide("op-1", approve=False)
+
+    assert restarted(world, tmp_path).ushabti.summons("op-1") is None
 
 
 async def test_a_decision_survives_a_restart(tmp_path: Path) -> None:

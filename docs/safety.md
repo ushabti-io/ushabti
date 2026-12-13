@@ -89,8 +89,9 @@ Other rules:
   approved; the approval is recorded with the decision `expired`. Ask for the
   action again with a new summons if it is still wanted.
 - **Waiting calls survive a restart.** They are rebuilt from Papyrus at
-  startup, along with every decision already made, so a restart neither loses
-  a waiting call nor runs a decided one again.
+  startup, along with their escalated summons and every decision already
+  made, so a restart neither loses a waiting call nor runs a decided one
+  again.
 - Once no call of an escalated summons waits, the summons moves to `answered`.
 
 ### The guard behind the gate

@@ -20,7 +20,7 @@ from typing import Final
 
 import structlog
 from prometheus_client import CollectorRegistry, Counter, Gauge
-from pydantic import JsonValue
+from pydantic import JsonValue, ValidationError
 
 from ushabti import (
     DefaultWeighing,
@@ -924,12 +924,19 @@ class Ushabti:
         return len(self._writes)
 
     def _restore(self) -> None:
-        """Rebuild state from Papyrus: the halt, the hourly count, and calls awaiting approval."""
+        """Rebuild state from Papyrus: the halt, the hourly count, and calls awaiting approval.
+
+        A summons with a call still awaiting approval is restored in its last
+        recorded state, so a decision after the restart can answer it.
+        """
         cutoff = self._clock() - _HOUR
+        latest: dict[str, PapyrusEntry] = {}
         for entry in self._papyrus.entries():
             if entry.ushabti != self.name:
                 continue
-            if entry.event is PapyrusEvent.HALT:
+            if entry.event is PapyrusEvent.SUMMONS:
+                latest[str(entry.payload.get("id"))] = entry
+            elif entry.event is PapyrusEvent.HALT:
                 self._halted = True
             elif entry.event is PapyrusEvent.RESUME:
                 self._halted = False
@@ -947,4 +954,13 @@ class Ushabti:
                 and entry.timestamp > cutoff
             ):
                 self._writes.append(entry.timestamp)
+        for summons_id in {awaiting.summons for awaiting in self._awaiting.values()}:
+            if (found := latest.get(summons_id)) is None:
+                continue
+            try:
+                summons = Summons.model_validate(found.payload)
+            except ValidationError:
+                continue
+            if summons.state is SummonsState.ESCALATED:
+                self._remember(summons)
         self.metrics.halted.set(1 if self._halted else 0)

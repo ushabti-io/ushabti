@@ -112,9 +112,11 @@ for ns in "$WRITE_NS" "$OTHER_NS"; do
   kubectl create deployment "$DEPLOYMENT" --namespace "$ns" \
     --image registry.example.invalid/web:1.0 --replicas 2
 done
-# An administrator restarts first, so the ushabti's restarts take the
-# annotation over from another field manager.
-kubectl rollout restart deployment "$DEPLOYMENT" --namespace "$WRITE_NS"
+# An administrator sets the restart annotation first, so the ushabti's restarts
+# take it over from another field manager. A fixed time in the past, because
+# kubectl refuses two rollout restarts within one second.
+kubectl patch deployment "$DEPLOYMENT" --namespace "$WRITE_NS" --type merge \
+  --patch '{"spec":{"template":{"metadata":{"annotations":{"kubectl.kubernetes.io/restartedAt":"2025-12-31T00:00:00Z"}}}}}'
 
 # A new policy takes a moment to reach the admission plugin. Wait until it
 # refuses something it must refuse before trusting any result.
@@ -165,6 +167,18 @@ expect_refused "an annotation on the deployment" \
 expect_refused "erasing managedFields" \
   as_ushabti patch deployment "$DEPLOYMENT" --namespace "$WRITE_NS" --type merge \
   --patch '{"metadata":{"managedFields":[{}]}}'
+# The entry kubectl create wrote, renamed to look like someone else's.
+read -r -a managers <<<"$(kubectl get deployment "$DEPLOYMENT" --namespace "$WRITE_NS" \
+  --show-managed-fields --output jsonpath='{.metadata.managedFields[*].manager}')"
+create_entry=""
+for i in "${!managers[@]}"; do
+  if [[ "${managers[$i]}" == "kubectl-create" ]]; then
+    create_entry="$i"
+  fi
+done
+expect_refused "rewriting another manager's managedFields entry" \
+  as_ushabti patch deployment "$DEPLOYMENT" --namespace "$WRITE_NS" --type json \
+  --patch "[{\"op\":\"replace\",\"path\":\"/metadata/managedFields/${create_entry:-0}/manager\",\"value\":\"someone-else\"}]"
 expect_refused "a finalizer on the deployment" \
   as_ushabti patch deployment "$DEPLOYMENT" --namespace "$WRITE_NS" --type merge \
   --patch '{"metadata":{"finalizers":["example.invalid/hold"]}}'

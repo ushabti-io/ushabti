@@ -5,6 +5,30 @@
 {{- end }}
 {{- $name := printf "%s-%s" (include "ushabti.fullname" .) .Release.Namespace }}
 {{- $user := printf "system:serviceaccount:%s:%s" .Release.Namespace (include "ushabti.serviceAccountName" .) }}
+{{- /*
+  CEL for comparing two managedFields entries, @A and @B, with the restart
+  annotation left out. fieldsV1 is a tree of owned fields; the annotation sits
+  at f:spec > f:template > f:metadata > f:annotations. At each level every key
+  but the next step down must match, and at the bottom every key but the
+  annotation itself and "." (the annotations map) must match.
+*/}}
+{{- $levels := list
+  (dict "path" "" "skip" "['f:spec']")
+  (dict "path" "[?'f:spec']" "skip" "['f:template']")
+  (dict "path" "[?'f:spec'][?'f:template']" "skip" "['f:metadata']")
+  (dict "path" "[?'f:spec'][?'f:template'][?'f:metadata']" "skip" "['f:annotations']")
+  (dict "path" "[?'f:spec'][?'f:template'][?'f:metadata'][?'f:annotations']" "skip" "['f:kubectl.kubernetes.io/restartedAt', '.']") }}
+{{- $eqParts := list }}
+{{- $emptyParts := list }}
+{{- range $levels }}
+{{- $a := printf "@A.?fieldsV1%s.orValue({})" .path }}
+{{- $b := printf "@B.?fieldsV1%s.orValue({})" .path }}
+{{- $eqParts = append $eqParts (printf "%s.all(x, x in %s || (x in %s && %s[x] == %s[x])) && %s.all(x, x in %s || x in %s)" $a .skip $b $a $b $b .skip $a) }}
+{{- $emptyParts = append $emptyParts (printf "%s.all(x, x in %s)" $a .skip) }}
+{{- end }}
+{{- $eq := join " && " $eqParts }}
+{{- $empty := printf "(%s)" (join " && " $emptyParts) }}
+{{- $same := "n.?manager == o.?manager && n.?operation == o.?operation && n.?subresource == o.?subresource" }}
 # Kubernetes RBAC cannot grant "restart only": the write Role's patch verb lets
 # its holder change any part of a deployment. These policies narrow it in the
 # API server, whatever the ushabti sends. They apply to the ushabti's
@@ -39,11 +63,11 @@ spec:
   variables:
     - name: restartKey
       expression: "'kubectl.kubernetes.io/restartedAt'"
-    - name: restartKeyOwned
-      expression: "'f:kubectl.kubernetes.io/restartedAt'"
     # Set by the API server on every write. managedFields is checked on its own.
     - name: serverFields
       expression: "['managedFields', 'resourceVersion', 'generation']"
+    - name: oldManagers
+      expression: "oldObject.metadata.?managedFields.orValue([])"
     - name: newManagers
       expression: "object.metadata.?managedFields.orValue([])"
     - name: newTemplate
@@ -96,16 +120,15 @@ spec:
         annotations, finalizers or owners
       reason: Forbidden
     # A request may rewrite managedFields, and setting it to [{}] erases every
-    # field manager's ownership. Each existing entry must survive unchanged,
-    # except one that owned the restart annotation: a restart takes that field
-    # over, and the entry shrinks or goes.
+    # field manager's ownership. So each entry is compared before and after,
+    # with the restart annotation taken out: a restart moves that one field
+    # from one manager to another, and nothing else may move. An entry that
+    # owns nothing but the restart annotation may come or go.
     - expression: >-
-        oldObject.metadata.?managedFields.orValue([]).all(o,
-          variables.newManagers.exists(n, n.?manager == o.?manager &&
-            n.?operation == o.?operation && n.?subresource == o.?subresource &&
-            n.?fieldsV1 == o.?fieldsV1) ||
-          variables.restartKeyOwned in
-            o.?fieldsV1[?'f:spec'][?'f:template'][?'f:metadata'][?'f:annotations'].orValue({}))
+        variables.oldManagers.all(o, {{ $empty | replace "@A" "o" }} ||
+          variables.newManagers.exists(n, {{ $same }} && {{ $eq | replace "@A" "o" | replace "@B" "n" }})) &&
+        variables.newManagers.all(n, {{ $empty | replace "@A" "n" }} ||
+          variables.oldManagers.exists(o, {{ $same }} && {{ $eq | replace "@A" "o" | replace "@B" "n" }}))
       message: an ushabti may not rewrite or erase a deployment's managedFields
       reason: Forbidden
 ---

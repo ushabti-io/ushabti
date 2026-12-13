@@ -13,7 +13,7 @@ has the steps. Entries name the pull request that made the change.
   summons. The decision is written to Papyrus first, then an approved call is
   weighed again and runs only on `PASS`, once. A halt refuses an approval, a
   call older than the new `approval_window_minutes` (60 by default) expires,
-  and waiting calls are rebuilt from Papyrus after a restart (#PR).
+  and waiting calls are rebuilt from Papyrus after a restart (#49).
 - SDK: `kubernetes.restart_deployment` and `kubernetes.scale_deployment` are
   built. A restart sets only the pod template's
   `kubectl.kubernetes.io/restartedAt` annotation; a scale patches

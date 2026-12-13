@@ -12,7 +12,7 @@ has the steps. Entries name the pull request that made the change.
   annotation on its pod template, and scale it only through `deployments/scale`
   within `agent.rbac.scale.minReplicas` and `maxReplicas` (1 and 10 by
   default). Writes now need Kubernetes 1.30 or newer. CI proves the policies
-  on kind (#2).
+  on kind (#47).
 - Images: each release pushes the agent and overseer images for `linux/amd64`
   and `linux/arm64` as one manifest list, so they run on Raspberry Pi and other
   arm64 nodes. The release starts each platform's image before pushing (#46).

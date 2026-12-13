@@ -13,7 +13,7 @@ has the steps. Entries name the pull request that made the change.
   `max_replicas` (1 and 10 by default). Both refuse a namespace the field does
   not list before any call. Implements gain `preview`, and a `DRY_RUN` verdict
   now records the exact patch a write would have sent as `would_send`, or why
-  it would fail as `would_fail` (#7).
+  it would fail as `would_fail` (#48).
 - Helm: with `agent.rbac.allowWrite: true`, the chart installs
   ValidatingAdmissionPolicies that let the ushabti's ServiceAccount change a
   deployment in one way only, the `kubectl.kubernetes.io/restartedAt`

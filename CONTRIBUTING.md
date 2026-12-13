@@ -254,5 +254,8 @@ version with the date.
 
 The three packages share one version and are released together. To cut a
 release, set the same version in all three `pyproject.toml` files and in
-`deploy/helm/ushabti/Chart.yaml`, and raise the `ushabti>=` bound in the agent
-and overseer to match.
+`appVersion` of `deploy/helm/ushabti/Chart.yaml`, and raise the `ushabti>=`
+bound in the agent and overseer to match. Set the chart's `version` too, in its
+SemVer form: `uv run python scripts/chart_version.py 0.1.0.dev3` prints
+`0.1.0-dev.3`. A test fails when the chart and the packages disagree, and the
+release workflow refuses a tag that does not match the chart.

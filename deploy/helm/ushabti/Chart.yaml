@@ -4,7 +4,7 @@ description: >-
   Ushabti, an open-source DevOps agent harness. Deploys one or more ushabti
   (agents) and, in overseen mode, the overseer that coordinates them.
 type: application
-version: 0.1.0
+version: 0.1.0-dev.2
 appVersion: "0.1.0.dev2"
 keywords:
   - devops

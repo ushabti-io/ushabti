@@ -8,7 +8,7 @@ has the steps. Entries name the pull request that made the change.
 
 - Images: each release pushes the agent and overseer images for `linux/amd64`
   and `linux/arm64` as one manifest list, so they run on Raspberry Pi and other
-  arm64 nodes. The release starts each platform's image before pushing (#PR).
+  arm64 nodes. The release starts each platform's image before pushing (#46).
 - Helm: an `agent.secretEnv` entry takes `optional: true`, so a Secret that
   does not exist yet no longer holds the pod in `CreateContainerConfigError`.
   The variable stays unset until the pod restarts after the Secret appears.

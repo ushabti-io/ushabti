@@ -1,9 +1,37 @@
 # Test values: independent mode, two ushabti, no overseer.
 mode: independent
 ushabti:
-  - name: k3s-watcher-a
-    spell: k3s-watcher
-  - name: k3s-watcher-b
-    spell: k3s-watcher
+  - name: metrics-watcher-a
+    spell: metrics-watcher
+  - name: metrics-watcher-b
+    spell: metrics-watcher
+spells:
+  metrics-watcher:
+    apiVersion: ushabti/v1alpha1
+    kind: Spell
+    metadata:
+      name: metrics-watcher
+    spec:
+      role: Watch the cluster through its Prometheus metrics.
+      model:
+        provider: anthropic
+        name: ${USHABTI_MODEL}
+        api_key: ${ANTHROPIC_API_KEY}
+      fields:
+        - name: cluster-metrics
+          kind: prometheus
+          endpoint: ${PROMETHEUS_URL}
+      implements:
+        - prometheus.query
+      maat:
+        - id: deployments-have-their-replicas
+          description: Every deployment has as many available replicas as it asks for.
+          observe:
+            implement: prometheus.query
+            arguments:
+              query: count(kube_deployment_spec_replicas != kube_deployment_status_replicas_available) or vector(0)
+          expect: {path: value, op: eq, value: 0}
+      weighing:
+        dry_run: true
 agent:
   model: fake

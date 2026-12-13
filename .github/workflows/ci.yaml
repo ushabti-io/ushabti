@@ -101,7 +101,7 @@ jobs:
 
       - name: Lint the chart in every mode
         run: |
-          helm lint deploy/helm/ushabti
+          helm lint deploy/helm/ushabti --values deploy/helm/ushabti/ci/solo-values.yaml
           helm lint deploy/helm/ushabti --values deploy/helm/ushabti/ci/independent-values.yaml
           helm lint deploy/helm/ushabti --values deploy/helm/ushabti/ci/overseen-values.yaml
           helm lint deploy/helm/ushabti --values deploy/helm/ushabti/ci/allow-write-values.yaml
@@ -109,7 +109,8 @@ jobs:
 
       - name: Render the chart in every mode
         run: |
-          helm template ushabti deploy/helm/ushabti > /dev/null
+          helm template ushabti deploy/helm/ushabti \
+            --values deploy/helm/ushabti/ci/solo-values.yaml > /dev/null
           helm template ushabti deploy/helm/ushabti \
             --values deploy/helm/ushabti/ci/independent-values.yaml > /dev/null
           helm template ushabti deploy/helm/ushabti \
@@ -118,6 +119,15 @@ jobs:
             --values deploy/helm/ushabti/ci/allow-write-values.yaml > /dev/null
           helm template ushabti deploy/helm/ushabti \
             --values deploy/helm/ushabti/ci/servicemonitor-values.yaml > /dev/null
+
+      # The chart ships no spell, so the default values must fail and say why.
+      - name: Refuse to render the chart without a spell
+        run: |
+          if output="$(helm template ushabti deploy/helm/ushabti 2>&1)"; then
+            echo "::error::the chart rendered with no spell"
+            exit 1
+          fi
+          echo "$output" | grep -q "no spell is given"
 
       # The workflows read the uv version from one Dockerfile, so the two
       # must not drift apart.

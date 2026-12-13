@@ -62,6 +62,12 @@ Refuse combinations of values that cannot work. Every message says what to
 change. This runs for helm lint and helm template as well as for installs.
 */}}
 {{- define "ushabti.validate" -}}
+{{- if not .Values.spells }}
+{{- fail "no spell is given, and the chart ships none: write one under `spells` and name it in `ushabti`. values.yaml shows the form, and examples/spells in the repository holds spells to start from." }}
+{{- end }}
+{{- if not .Values.ushabti }}
+{{- fail "no ushabti is listed: add one to `ushabti` with a name and the spell it runs, for example {name: metrics-watcher, spell: metrics-watcher}." }}
+{{- end }}
 {{- $count := len .Values.ushabti }}
 {{- if and (eq .Values.mode "solo") (ne $count 1) }}
 {{- fail (printf "mode is solo, which runs exactly one ushabti, but `ushabti` lists %d. Use mode independent or overseen for several." $count) }}

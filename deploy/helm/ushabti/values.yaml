@@ -31,10 +31,12 @@ adminToken:
   key: admin-token
 
 # The ushabti to deploy. Each one runs one spell from `spells` below.
-# solo mode takes exactly one entry.
-ushabti:
-  - name: k3s-watcher
-    spell: k3s-watcher
+# solo mode takes exactly one entry. Empty by default: name your own.
+#
+#   ushabti:
+#     - name: metrics-watcher
+#       spell: metrics-watcher
+ushabti: []
 
 agent:
   image:
@@ -162,40 +164,29 @@ metrics:
     prometheusNamespace: monitoring
 
 # The spells, by name. Each becomes a file in one ConfigMap.
-# Keep dry_run: true until you have read docs/safety.md.
-spells:
-  k3s-watcher:
-    apiVersion: ushabti/v1alpha1
-    kind: Spell
-    metadata:
-      name: k3s-watcher
-    spec:
-      role: Keep the homelab K3s cluster healthy.
-      instructions: |
-        Watch deployments in the listed namespaces. When a deployment has fewer
-        ready replicas than desired for longer than five minutes, propose a restart.
-      model:
-        provider: anthropic
-        # Never hard-code a model ID. Set USHABTI_MODEL through agent.env.
-        name: ${USHABTI_MODEL}
-        # An environment reference only. Supply it through agent.secretEnv.
-        api_key: ${ANTHROPIC_API_KEY}
-      fields:
-        - name: homelab-k3s
-          kind: kubernetes
-          namespaces: [default, monitoring]
-      implements:
-        - kubernetes.list_pods
-        - kubernetes.get_deployment
-        - kubernetes.restart_deployment
-      maat:
-        - id: deployments-ready
-          description: Every deployment has ready replicas equal to desired replicas.
-      weighing:
-        dry_run: true
-        require_approval_for: [write]
-        max_actions_per_hour: 5
-      vigil:
-        interval: 60s
-      papyrus:
-        path: /var/lib/ushabti/papyrus.jsonl
+# The chart ships none, so an install renders exactly the spells you write here,
+# and fails with a message until there is at least one. examples/spells in the
+# repository holds spells to start from, and ci/solo-values.yaml has one in
+# this form. Keep dry_run: true until you have read docs/safety.md.
+#
+#   spells:
+#     metrics-watcher:
+#       apiVersion: ushabti/v1alpha1
+#       kind: Spell
+#       metadata:
+#         name: metrics-watcher
+#       spec:
+#         role: Watch the cluster through its Prometheus metrics.
+#         model:
+#           provider: anthropic
+#           name: ${USHABTI_MODEL}
+#           api_key: ${ANTHROPIC_API_KEY}
+#         fields:
+#           - name: cluster-metrics
+#             kind: prometheus
+#             endpoint: ${PROMETHEUS_URL}
+#         implements:
+#           - prometheus.query
+#         weighing:
+#           dry_run: true
+spells: {}

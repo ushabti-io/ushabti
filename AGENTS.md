@@ -35,7 +35,7 @@ uv run pytest packages/ushabti/tests/test_weighing.py -k order   # one file, one
 Run all four checks before you call a change done. If you touched `deploy/`:
 
 ```bash
-helm lint deploy/helm/ushabti
+helm lint deploy/helm/ushabti --values deploy/helm/ushabti/ci/solo-values.yaml
 docker compose -f deploy/compose/solo.yaml config --quiet
 docker build -f deploy/docker/agent.Dockerfile -t ushabti-agent:dev .
 docker build -f deploy/docker/overseer.Dockerfile -t ushabti-overseer:dev .

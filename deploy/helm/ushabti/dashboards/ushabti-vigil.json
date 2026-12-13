@@ -84,7 +84,6 @@
         },
         "includeAll": true,
         "multi": true,
-        "allValue": ".*",
         "sort": 1
       },
       {
@@ -115,7 +114,6 @@
         },
         "includeAll": true,
         "multi": true,
-        "allValue": ".*",
         "sort": 1
       }
     ]
@@ -221,8 +219,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (service) (up{namespace=~\"$namespace\", service=~\"$ushabti\"})",
-          "legendFormat": "{{service}}",
+          "expr": "max by (namespace, service) (up{namespace=~\"$namespace\", service=~\"$ushabti\"})",
+          "legendFormat": "{{namespace}}/{{service}}",
           "refId": "A",
           "range": false,
           "instant": true
@@ -302,8 +300,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (service) (ushabti_halted{namespace=~\"$namespace\", service=~\"$ushabti\"})",
-          "legendFormat": "{{service}}",
+          "expr": "max by (namespace, service) (ushabti_halted{namespace=~\"$namespace\", service=~\"$ushabti\"})",
+          "legendFormat": "{{namespace}}/{{service}}",
           "refId": "A",
           "range": false,
           "instant": true
@@ -371,8 +369,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "time() - max by (service) (ushabti_last_vigil_timestamp_seconds{namespace=~\"$namespace\", service=~\"$ushabti\"})",
-          "legendFormat": "{{service}}",
+          "expr": "time() - max by (namespace, service) (ushabti_last_vigil_timestamp_seconds{namespace=~\"$namespace\", service=~\"$ushabti\"})",
+          "legendFormat": "{{namespace}}/{{service}}",
           "refId": "A",
           "range": false,
           "instant": true
@@ -435,8 +433,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (service) (increase(ushabti_isfet_total{namespace=~\"$namespace\", service=~\"$ushabti\"}[$__range]))",
-          "legendFormat": "{{service}}",
+          "expr": "sum by (namespace, service) (increase(ushabti_isfet_total{namespace=~\"$namespace\", service=~\"$ushabti\"}[$__range]))",
+          "legendFormat": "{{namespace}}/{{service}}",
           "refId": "A",
           "range": false,
           "instant": true
@@ -499,8 +497,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (service) (increase(ushabti_omens_total{namespace=~\"$namespace\", service=~\"$ushabti\"}[$__range]))",
-          "legendFormat": "{{service}}",
+          "expr": "sum by (namespace, service) (increase(ushabti_omens_total{namespace=~\"$namespace\", service=~\"$ushabti\"}[$__range]))",
+          "legendFormat": "{{namespace}}/{{service}}",
           "refId": "A",
           "range": false,
           "instant": true
@@ -559,8 +557,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (service) (increase(ushabti_vigil_ticks_total{namespace=~\"$namespace\", service=~\"$ushabti\"}[$__range]))",
-          "legendFormat": "{{service}}",
+          "expr": "sum by (namespace, service) (increase(ushabti_vigil_ticks_total{namespace=~\"$namespace\", service=~\"$ushabti\"}[$__range]))",
+          "legendFormat": "{{namespace}}/{{service}}",
           "refId": "A",
           "range": false,
           "instant": true
@@ -689,7 +687,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (service, assertion, status) (ushabti_assertion_status{namespace=~\"$namespace\", service=~\"$ushabti\"} == 1)",
+          "expr": "max by (namespace, service, assertion, status) (ushabti_assertion_status{namespace=~\"$namespace\", service=~\"$ushabti\"} == 1)",
           "legendFormat": "",
           "refId": "A",
           "range": false,
@@ -706,9 +704,10 @@
               "Value": true
             },
             "indexByName": {
-              "service": 0,
-              "assertion": 1,
-              "status": 2
+              "namespace": 0,
+              "service": 1,
+              "assertion": 2,
+              "status": 3
             },
             "renameByName": {
               "service": "ushabti"
@@ -763,8 +762,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (service) (increase(ushabti_isfet_total{namespace=~\"$namespace\", service=~\"$ushabti\"}[1h]))",
-          "legendFormat": "isfet {{service}}",
+          "expr": "sum by (namespace, service) (increase(ushabti_isfet_total{namespace=~\"$namespace\", service=~\"$ushabti\"}[1h]))",
+          "legendFormat": "isfet {{namespace}}/{{service}}",
           "refId": "A",
           "range": true,
           "instant": false
@@ -774,8 +773,8 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "sum by (service) (increase(ushabti_omens_total{namespace=~\"$namespace\", service=~\"$ushabti\"}[1h]))",
-          "legendFormat": "omens {{service}}",
+          "expr": "sum by (namespace, service) (increase(ushabti_omens_total{namespace=~\"$namespace\", service=~\"$ushabti\"}[1h]))",
+          "legendFormat": "omens {{namespace}}/{{service}}",
           "refId": "B",
           "range": true,
           "instant": false
@@ -957,7 +956,7 @@
           },
           "refId": "A",
           "queryType": "range",
-          "expr": "{namespace=~\"$namespace\", pod=~\"$ushabti.*\"} | json | event =~ \"isfet|omen|in_balance|summons|proposal|verdict|action|vigil_tick\""
+          "expr": "{namespace=~\"$namespace\", pod=~\"$ushabti.*\"} | json | event =~ \"observation|isfet|omen|in_balance|summons|proposal|verdict|action|vigil_tick\""
         }
       ]
     }

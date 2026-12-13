@@ -227,16 +227,33 @@ verb is granted.
   other than a restart, so it is refused by the first policy.
 
 Both policies match the ushabti's ServiceAccount by name, in every namespace,
-so they still hold if the Role is ever widened. They match no other user and
+so they still hold if the Role is ever widened. They render whenever
+`agent.rbac.allowWrite` is true, also with `agent.rbac.create: false`, so write
+access you grant outside the chart is limited the same way. The deployment
+check also covers `managedFields`: a request may not erase or rewrite another
+field manager's entry, except to take over the restart annotation. They match no other user and
 no controller: the Deployment controller, Flux, and people with their own
 access are not affected. Both fail closed: if the API server cannot evaluate a
 policy, the request is refused.
+
+Turn writes on while every spell is still on `dry_run: true`. Helm creates the
+Role before the policies, and the API server takes a few seconds to enforce a
+new policy. In that window, and if an upgrade fails after the Role is created
+and before the policies are, RBAC alone guards the deployments. With
+`dry_run: true` the weighing lets no write run, so the window does not matter.
+Check that both policies exist before you set `dry_run: false`:
+
+```bash
+kubectl get validatingadmissionpolicies,validatingadmissionpolicybindings \
+  --selector app.kubernetes.io/instance=<release>
+```
 
 `scripts/check_admission_policy.sh` applies the policies to a disposable
 cluster and checks, as the ushabti's ServiceAccount, that a restart and a
 scale within bounds are admitted and that a new image, a new environment
 variable, a new command, a pod template label, a deployment label, a finalizer,
-a paused rollout, and a scale out of bounds are refused. CI runs it on kind
+an erased `managedFields`, a paused rollout, and a scale out of bounds are
+refused. CI runs it on kind
 for Kubernetes 1.30 and 1.34.
 
 ## What this does not protect against

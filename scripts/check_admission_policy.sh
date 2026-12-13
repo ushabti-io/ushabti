@@ -25,15 +25,23 @@ DEPLOYMENT="web"
 failures=0
 
 created_monitoring=false
+RENDERED="$(mktemp)"
 
+# Deletes exactly what this run created: the rendered manifests, which name
+# their own namespaces, and the test deployment. A finalizer a failed check
+# left behind is removed first, so the delete does not wait on it.
 cleanup() {
+  kubectl patch deployment "$DEPLOYMENT" --namespace "$WRITE_NS" --type merge \
+    --patch '{"metadata":{"finalizers":null}}' >/dev/null 2>&1 || true
+  kubectl delete deployment "$DEPLOYMENT" --namespace "$WRITE_NS" --ignore-not-found --wait=false >/dev/null
+  if [[ -s "$RENDERED" ]]; then
+    kubectl delete --filename "$RENDERED" --ignore-not-found --wait=false >/dev/null
+  fi
+  rm -f "$RENDERED"
   if [[ "$created_monitoring" == true ]]; then
     kubectl delete namespace monitoring --ignore-not-found --wait=false >/dev/null
   fi
   kubectl delete namespace "$AGENT_NS" "$OTHER_NS" --ignore-not-found --wait=false >/dev/null
-  kubectl delete deployment "$DEPLOYMENT" --namespace "$WRITE_NS" --ignore-not-found >/dev/null
-  kubectl delete validatingadmissionpolicy,validatingadmissionpolicybinding,clusterrole,clusterrolebinding \
-    --selector "app.kubernetes.io/instance=${RELEASE}" --ignore-not-found >/dev/null
 }
 trap cleanup EXIT
 
@@ -85,18 +93,28 @@ if ! kubectl get namespace monitoring >/dev/null 2>&1; then
   created_monitoring=true
 fi
 
-helm template "$RELEASE" "$CHART" \
-  --namespace "$AGENT_NS" \
-  --values "${CHART}/ci/allow-write-values.yaml" \
-  --show-only templates/serviceaccount.yaml \
-  --show-only templates/rbac.yaml \
-  --show-only templates/admission-policy.yaml |
-  kubectl apply --filename -
+render() {
+  helm template "$RELEASE" "$CHART" \
+    --namespace "$AGENT_NS" \
+    --values "${CHART}/ci/allow-write-values.yaml" \
+    "$@"
+}
+
+# The ServiceAccount carries no namespace of its own, so it is applied into the
+# agent's namespace. The RBAC and the policies name theirs.
+render --show-only templates/serviceaccount.yaml |
+  kubectl apply --namespace "$AGENT_NS" --filename -
+render --show-only templates/rbac.yaml --show-only templates/admission-policy.yaml >"$RENDERED"
+kubectl apply --filename "$RENDERED"
+kubectl get serviceaccount "$RELEASE" --namespace "$AGENT_NS" >/dev/null
 
 for ns in "$WRITE_NS" "$OTHER_NS"; do
   kubectl create deployment "$DEPLOYMENT" --namespace "$ns" \
     --image registry.example.invalid/web:1.0 --replicas 2
 done
+# An administrator restarts first, so the ushabti's restarts take the
+# annotation over from another field manager.
+kubectl rollout restart deployment "$DEPLOYMENT" --namespace "$WRITE_NS"
 
 # A new policy takes a moment to reach the admission plugin. Wait until it
 # refuses something it must refuse before trusting any result.
@@ -144,6 +162,9 @@ expect_refused "a label on the deployment" \
   as_ushabti label deployment "$DEPLOYMENT" --namespace "$WRITE_NS" evil=1
 expect_refused "an annotation on the deployment" \
   as_ushabti annotate deployment "$DEPLOYMENT" --namespace "$WRITE_NS" evil=1
+expect_refused "erasing managedFields" \
+  as_ushabti patch deployment "$DEPLOYMENT" --namespace "$WRITE_NS" --type merge \
+  --patch '{"metadata":{"managedFields":[{}]}}'
 expect_refused "a finalizer on the deployment" \
   as_ushabti patch deployment "$DEPLOYMENT" --namespace "$WRITE_NS" --type merge \
   --patch '{"metadata":{"finalizers":["example.invalid/hold"]}}'

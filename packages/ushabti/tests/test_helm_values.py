@@ -84,9 +84,9 @@ def test_write_verbs_never_render_without_the_admission_policy() -> None:
     rbac = (CHART / "templates" / "rbac.yaml").read_text(encoding="utf-8")
     policy = (CHART / "templates" / "admission-policy.yaml").read_text(encoding="utf-8")
     assert "{{- if .Values.agent.rbac.allowWrite }}" in rbac
-    first_line = policy.splitlines()[0]
-    assert first_line == "{{- if and .Values.agent.rbac.create .Values.agent.rbac.allowWrite }}"
-    assert "rbac.create" in rbac.splitlines()[0]
+    # Also with rbac.create false: write access granted outside the chart is
+    # limited the same way.
+    assert policy.splitlines()[0] == "{{- if .Values.agent.rbac.allowWrite }}"
     schema = json.loads((CHART / "values.schema.json").read_text(encoding="utf-8"))
     rbac_keys = schema["properties"]["agent"]["properties"]["rbac"]["properties"]
     assert not any("admission" in key.lower() for key in rbac_keys), "the policy has no off switch"

@@ -9,7 +9,7 @@ has the steps. Entries name the pull request that made the change.
 - Helm: an `agent.secretEnv` entry takes `optional: true`, so a Secret that
   does not exist yet no longer holds the pod in `CreateContainerConfigError`.
   The variable stays unset until the pod restarts after the Secret appears.
-  The admin token stays required (#PR).
+  The admin token stays required (#45).
 - Two metrics: `ushabti_assertion_status{assertion, status}` is 1 for each
   assertion's current Ma'at status, and `ushabti_last_vigil_timestamp_seconds`
   is the time of the last tick, so "which assertion is out of balance" and

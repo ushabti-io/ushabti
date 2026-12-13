@@ -155,7 +155,9 @@ These hold out of the box. Each one must be loosened on purpose, and
 - **There is no shell implement.**
 - **Kubernetes RBAC is read-only by default.** Write verbs need
   `agent.rbac.allowWrite: true`, and are then granted only in the namespaces
-  you list.
+  you list. An admission policy in the API server then lets the ushabti's
+  ServiceAccount restart a deployment and scale it within bounds, and nothing
+  else.
 - **Papyrus is append-only.** Nothing rewrites or truncates it.
 - **Halt works without the model.** `ushabti halt` and `POST /halt` need no
   model call and take effect immediately.

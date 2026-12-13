@@ -97,6 +97,15 @@ agent:
     writeNamespaces: []
     #  - default
     #  - monitoring
+    #
+    # With allowWrite true, the chart also installs ValidatingAdmissionPolicies
+    # (Kubernetes 1.30 or newer) that narrow those verbs for the ushabti's
+    # ServiceAccount: a deployment may only be restarted, and a scale must stay
+    # within these bounds. A minReplicas of 0 lets an ushabti scale a
+    # deployment down to nothing.
+    scale:
+      minReplicas: 1
+      maxReplicas: 10
 
   # Papyrus (the append-only audit log) also holds the halt state and the
   # hourly action count. With persistence off, a rescheduled pod forgets a halt.

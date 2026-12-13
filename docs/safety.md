@@ -72,7 +72,8 @@ verdict. The same guard means it cannot run a write that way.
 | `require_approval_for: [write]` | Every write needs approval, so none runs even with `dry_run` off. | Set `spec.weighing.require_approval_for: []`, or list only the implements that should still need approval. |
 | `max_actions_per_hour: 5` | At most 5 writes run in any one hour. | Raise `spec.weighing.max_actions_per_hour`. `0` allows none. |
 | A spell can only use the implements it lists. | A model cannot reach for a tool the spell did not grant. | Add the implement's name to `spec.implements`. |
-| Kubernetes RBAC is read-only. | The cluster refuses writes whatever the ushabti attempts. | Set `agent.rbac.allowWrite: true` in the Helm values and list the namespaces in `agent.rbac.writeNamespaces`. Write verbs are granted in those namespaces only, never cluster-wide. |
+| Kubernetes RBAC is read-only. | The cluster refuses writes whatever the ushabti attempts. | Set `agent.rbac.allowWrite: true` in the Helm values and list the namespaces in `agent.rbac.writeNamespaces`. Write verbs are granted in those namespaces only, never cluster-wide, and the [admission policy](#the-admission-policy) narrows them further. |
+| An ushabti may scale a deployment to between 1 and 10 replicas. | The admission policy refuses a scale to zero, which is an outage, and a runaway scale up. | Set `agent.rbac.scale.minReplicas` and `agent.rbac.scale.maxReplicas`. A minimum of `0` allows scaling a deployment to nothing. |
 | No admin token is set, so summons, halt, and resume are disabled. | Nobody on the network can hand the ushabti work. | Set `USHABTI_ADMIN_TOKEN`, from a Secret. Callers must then present it. |
 | The HTTP server binds to `127.0.0.1`. | Only the same host can reach it. | Set `USHABTI_HOST=0.0.0.0`. The container images do this. |
 | The Helm NetworkPolicy allows no ingress to an ushabti. | Other pods cannot reach its API. | Add peers to `networkPolicy.ingressFrom`. In overseen mode the overseer (the optional orchestrator) is allowed already. |
@@ -189,12 +190,71 @@ have been made.
 3. Remove the implement, and `write`, from `spec.weighing.require_approval_for`.
 4. Check that `spec.weighing.max_actions_per_hour` is what you want.
 5. On Kubernetes, set `agent.rbac.allowWrite: true` and list the namespaces it
-   may change in `agent.rbac.writeNamespaces`.
+   may change in `agent.rbac.writeNamespaces`. Check `agent.rbac.scale`. The
+   cluster must be Kubernetes 1.30 or newer for the
+   [admission policy](#the-admission-policy).
 6. Make sure Papyrus is on persistent storage, so a halt survives a restart.
 7. Set an admin token, so the ushabti can be halted.
 
 Before step 2, run with `dry_run: true` for a while and read Papyrus. Every
 `DRY_RUN` verdict is something the ushabti would have done.
+
+## The admission policy
+
+Kubernetes RBAC cannot grant "restart only". A restart is a patch to a
+deployment's pod template, and the `patch` verb lets its holder change any
+part of a deployment: the image, the command, the environment, the volumes.
+The weighing decides which implement may run. It does not see what the API
+call changes. So the cluster has its own check.
+
+With `agent.rbac.allowWrite: true`, the chart installs two
+ValidatingAdmissionPolicies (the API server's built-in admission rules) and
+their bindings. They need Kubernetes 1.30 or newer. On an older cluster the
+install fails, because the API server does not know the kind, and no write
+verb is granted.
+
+- **`<release>-restart-only`** matches deployments. A request from the
+  ushabti's ServiceAccount is refused unless the only change is the
+  `kubectl.kubernetes.io/restartedAt` annotation on the pod template, the one
+  `kubectl rollout restart` sets. Every other key of the spec, the pod
+  template, and the deployment's own metadata is compared with what was there
+  before, so a field a later Kubernetes adds is covered too. A create or a
+  delete is refused outright.
+- **`<release>-scale-bounds`** matches the `deployments/scale` subresource. A
+  scale from the ushabti is refused unless the replica count is within
+  `agent.rbac.scale.minReplicas` and `agent.rbac.scale.maxReplicas`, 1 and 10
+  by default. Changing `spec.replicas` on the deployment itself is a change
+  other than a restart, so it is refused by the first policy.
+
+Both policies match the ushabti's ServiceAccount by name, in every namespace,
+so they still hold if the Role is ever widened. They render whenever
+`agent.rbac.allowWrite` is true, also with `agent.rbac.create: false`, so write
+access you grant outside the chart is limited the same way. The deployment
+check also covers `managedFields`: a request may not erase or rewrite another
+field manager's entry, except to take over the restart annotation. They match no other user and
+no controller: the Deployment controller, Flux, and people with their own
+access are not affected. Both fail closed: if the API server cannot evaluate a
+policy, the request is refused.
+
+Turn writes on while every spell is still on `dry_run: true`. Helm creates the
+Role before the policies, and the API server takes a few seconds to enforce a
+new policy. In that window, and if an upgrade fails after the Role is created
+and before the policies are, RBAC alone guards the deployments. With
+`dry_run: true` the weighing lets no write run, so the window does not matter.
+Check that both policies exist before you set `dry_run: false`:
+
+```bash
+kubectl get validatingadmissionpolicies,validatingadmissionpolicybindings \
+  --selector app.kubernetes.io/instance=<release>
+```
+
+`scripts/check_admission_policy.sh` applies the policies to a disposable
+cluster and checks, as the ushabti's ServiceAccount, that a restart and a
+scale within bounds are admitted and that a new image, a new environment
+variable, a new command, a pod template label, a deployment label, a finalizer,
+an erased `managedFields`, a paused rollout, and a scale out of bounds are
+refused. CI runs it on kind
+for Kubernetes 1.30 and 1.34.
 
 ## What this does not protect against
 
@@ -208,10 +268,9 @@ Before step 2, run with `dry_run: true` for a while and read Papyrus. Every
   a workforce. Anyone who has it can submit a summons.
 - **A hostile spell.** The person who writes the spell decides what the ushabti
   may do. Review spells the way you review code.
-- **A wider patch than a restart.** Kubernetes cannot grant "restart only". The
-  opt-in `patch` verb on deployments lets an ushabti change any part of a
-  deployment in the namespaces you list. The implements only restart and scale,
-  but the permission itself is broader. An admission policy that limits what the
-  ushabti's ServiceAccount may patch would close that gap, and is not built.
+- **Restarts and scales that are allowed but unwise.** The admission policy
+  limits what kind of change an ushabti makes, not how often or to which
+  deployment. A restart loop within the namespaces you list is still possible
+  up to `max_actions_per_hour`.
 
 Report a vulnerability as described in [SECURITY.md](../SECURITY.md).

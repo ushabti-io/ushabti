@@ -79,6 +79,9 @@ spec:
                 secretKeyRef:
                   name: {{ .secretName | quote }}
                   key: {{ .secretKey | quote }}
+                  {{- if .optional }}
+                  optional: true
+                  {{- end }}
             {{- end }}
             {{- with $root.Values.agent.env }}
             {{- toYaml . | nindent 12 }}

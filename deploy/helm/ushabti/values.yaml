@@ -65,10 +65,12 @@ agent:
   # A missing Secret or key holds the pod in CreateContainerConfigError until
   # it exists. Set optional: true to start without it instead, for example
   # while an external secret operator has not synced the Secret yet. The
-  # variable is then unset, and a spell that needs it fails when it is used:
-  # a model API key fails on the first model call, not at startup. Environment
-  # variables are read when a container starts, so restart the pod once the
-  # Secret exists.
+  # variable is then unset. The vigil runs either way. A missing model API key,
+  # depending on the provider, leaves the ushabti with no model from startup
+  # (a no_model warning in the log, as openai_compatible does without a
+  # base_url) or fails on the first model call (as anthropic does).
+  # Environment variables are read when a container starts, so restart the pod
+  # once the Secret exists.
   secretEnv: []
   #  - name: ANTHROPIC_API_KEY
   #    secretName: ushabti-model

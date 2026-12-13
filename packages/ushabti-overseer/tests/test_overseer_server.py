@@ -224,6 +224,81 @@ def test_what_is_not_a_summons_is_422(client: TestClient) -> None:
     assert client.post("/summons", json={"reason": "no source"}).status_code == 422
 
 
+# Approval
+
+
+def test_an_approval_goes_to_the_ushabti_that_holds_the_summons(
+    client: TestClient, overseer: Overseer
+) -> None:
+    register(client, "a")
+    register(client, "b")
+    overseer.agents.answers["a.example.invalid"] = httpx.ConnectError("refused")
+    client.post("/summons", content=summons().model_dump_json())
+    overseer.agents.answers.clear()
+    overseer.agents.requests.clear()
+
+    response = client.post("/summons/summons-1/approve", json={"call": "call-1"})
+
+    assert response.status_code == 200
+    assert overseer.agents.calls() == [("b", "/summons/summons-1/approve")]
+    (request,) = overseer.agents.requests
+    assert request.headers["authorization"] == f"Bearer {TOKEN}"
+    assert json.loads(request.content) == {"call": "call-1"}
+
+
+def test_a_refusal_from_the_holder_is_passed_back(client: TestClient, overseer: Overseer) -> None:
+    register(client, "a")
+    client.post("/summons", content=summons().model_dump_json())
+    overseer.agents.answers["a.example.invalid"] = 409
+
+    response = client.post("/summons/summons-1/deny")
+
+    assert response.status_code == 409
+    assert response.json() == {"detail": "refused"}
+
+
+def test_an_unreachable_holder_is_502_and_no_one_else_is_asked(
+    client: TestClient, overseer: Overseer
+) -> None:
+    register(client, "a")
+    register(client, "b")
+    client.post("/summons", content=summons().model_dump_json())
+    overseer.agents.requests.clear()
+    overseer.agents.answers["a.example.invalid"] = httpx.ConnectError("refused")
+
+    response = client.post("/summons/summons-1/approve")
+
+    assert response.status_code == 502
+    assert "a holds the summons and is unreachable" in response.json()["detail"]
+    assert overseer.agents.calls() == [("a", "/summons/summons-1/approve")]
+
+
+def test_without_a_known_holder_every_ushabti_is_asked_until_one_has_it(
+    client: TestClient, overseer: Overseer
+) -> None:
+    register(client, "a")
+    register(client, "b")
+    overseer.agents.answers["a.example.invalid"] = 404
+
+    response = client.post("/summons/from-before-a-restart/approve")
+
+    assert response.status_code == 200
+    assert overseer.agents.calls() == [
+        ("a", "/summons/from-before-a-restart/approve"),
+        ("b", "/summons/from-before-a-restart/approve"),
+    ]
+
+
+def test_a_summons_no_ushabti_holds_is_404(client: TestClient, overseer: Overseer) -> None:
+    register(client, "a")
+    overseer.agents.answers["a.example.invalid"] = 404
+
+    response = client.post("/summons/nope/deny")
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "no ushabti holds a call of that summons"}
+
+
 # Halt
 
 
@@ -279,7 +354,14 @@ def test_halting_an_empty_workforce_changes_nothing(client: TestClient) -> None:
 # The token
 
 
-GUARDED = [("POST", "/here-am-i"), ("GET", "/workforce"), ("POST", "/summons"), ("POST", "/halt")]
+GUARDED = [
+    ("POST", "/here-am-i"),
+    ("GET", "/workforce"),
+    ("POST", "/summons"),
+    ("POST", "/halt"),
+    ("POST", "/summons/some-id/approve"),
+    ("POST", "/summons/some-id/deny"),
+]
 
 
 def body_for(path: str) -> str | None:

@@ -4,7 +4,7 @@ import asyncio
 import os
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import httpx
 import structlog
@@ -203,15 +203,17 @@ def check_spell(
     typer.echo(f"{path}: valid spell", err=True)
 
 
-def _admin(action: str, url: str) -> None:
+def _post(action: str, url: str, path: str, body: dict[str, object] | None = None) -> Any:
+    """POST to an ushabti or an overseer with the admin token, and return the JSON reply."""
     token = Settings().admin_token_value()
     if token is None:
         raise _fail(f"cannot {action}: USHABTI_ADMIN_TOKEN is not set")
     try:
         response = httpx.post(
-            f"{url.rstrip('/')}/{action}",
+            f"{url.rstrip('/')}/{path}",
             headers={"Authorization": f"Bearer {token}"},
-            timeout=10.0,
+            json=body,
+            timeout=60.0,
         )
     except httpx.HTTPError as error:
         raise _fail(f"cannot {action}: could not reach {url}: {error}") from None
@@ -221,7 +223,11 @@ def _admin(action: str, url: str) -> None:
         except ValueError:
             detail = response.text
         raise _fail(f"cannot {action}: {url} answered {response.status_code}: {detail}")
-    body = response.json()
+    return response.json()
+
+
+def _admin(action: str, url: str) -> None:
+    body = _post(action, url, action)
     state = "halted" if body.get("halted") else "active"
     note = "" if body.get("changed") else " (no change)"
     typer.echo(f"{body.get('name', url)}: {state}{note}")
@@ -243,6 +249,47 @@ def resume(
 ) -> None:
     """Resume a halted ushabti."""
     _admin("resume", url)
+
+
+def _decide(action: str, summons_id: str, call: str | None, url: str) -> None:
+    body = _post(action, url, f"summons/{summons_id}/{action}", {"call": call})
+    for decided in body.get("decided", []):
+        outcome = decided.get("decision")
+        if decided.get("verdict"):
+            outcome += f", weighed {decided['verdict']}"
+        if decided.get("ok") is not None:
+            outcome += ", ran" if decided["ok"] else ", ran and failed"
+        if decided.get("detail"):
+            outcome += f": {decided['detail']}"
+        typer.echo(f"{summons_id} {decided.get('call')} ({decided.get('implement')}): {outcome}")
+
+
+_SUMMONS_ID = typer.Argument(help="Id of the escalated summons.")
+_CALL = typer.Option("--call", help="Only this call of the summons. Default: every awaiting call.")
+
+
+@app.command()
+def approve(
+    summons_id: Annotated[str, _SUMMONS_ID],
+    call: Annotated[str | None, _CALL] = None,
+    url: Annotated[
+        str, typer.Option("--url", help="Base URL of the ushabti or overseer.")
+    ] = DEFAULT_URL,
+) -> None:
+    """Approve calls that await approval. Each is weighed again and runs only on PASS."""
+    _decide("approve", summons_id, call, url)
+
+
+@app.command()
+def deny(
+    summons_id: Annotated[str, _SUMMONS_ID],
+    call: Annotated[str | None, _CALL] = None,
+    url: Annotated[
+        str, typer.Option("--url", help="Base URL of the ushabti or overseer.")
+    ] = DEFAULT_URL,
+) -> None:
+    """Deny calls that await approval. They never run."""
+    _decide("deny", summons_id, call, url)
 
 
 @app.command()

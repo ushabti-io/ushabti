@@ -15,11 +15,12 @@ from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 from typing import Final
 
 import structlog
 from prometheus_client import CollectorRegistry, Counter, Gauge
-from pydantic import JsonValue
+from pydantic import JsonValue, ValidationError
 
 from ushabti import (
     DefaultWeighing,
@@ -188,6 +189,76 @@ class TickReport:
     answered: tuple[Summons, ...] = dataclass_field(default=())
 
 
+@dataclass(frozen=True, slots=True)
+class AwaitingCall:
+    """A proposed call that the weighing escalated, waiting for an operator."""
+
+    summons: str
+    call: str
+    implement: str
+    arguments: dict[str, JsonValue]
+    field: str | None
+    since: datetime
+
+    @property
+    def key(self) -> tuple[str, str]:
+        return (self.summons, self.call)
+
+    @classmethod
+    def from_verdict(cls, entry: PapyrusEntry) -> "AwaitingCall | None":
+        """The call a NEEDS_APPROVAL verdict in Papyrus escalated, if it names one."""
+        payload = entry.payload
+        summons, call, implement = (
+            payload.get("summons"),
+            payload.get("call"),
+            payload.get("implement"),
+        )
+        arguments, field = payload.get("arguments"), payload.get("field")
+        if not (isinstance(summons, str) and isinstance(call, str) and isinstance(implement, str)):
+            return None
+        return cls(
+            summons=summons,
+            call=call,
+            implement=implement,
+            arguments=arguments if isinstance(arguments, dict) else {},
+            field=field if isinstance(field, str) else None,
+            since=entry.timestamp,
+        )
+
+
+class Decision(StrEnum):
+    """What an operator decided about a call that awaits approval."""
+
+    APPROVED = "approved"
+    DENIED = "denied"
+    EXPIRED = "expired"
+
+
+@dataclass(frozen=True, slots=True)
+class Decided:
+    """One call an operator decided, and what came of it."""
+
+    call: str
+    implement: str
+    decision: Decision
+    verdict: Verdict | None = None
+    """The verdict of the weighing that followed an approval."""
+
+    ok: bool | None = None
+    """Whether the call ran without an error. None when it did not run."""
+
+    detail: str | None = None
+
+
+class ApprovalError(Exception):
+    """An approval or a denial that cannot be carried out. Nothing was recorded."""
+
+    def __init__(self, reason: str, *, status: int) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.status = status
+
+
 class Ushabti:
     """One agent instance running one spell."""
 
@@ -225,6 +296,8 @@ class Ushabti:
             self.metrics.set_assertion_status(assertion.id, MaatStatus.UNKNOWN)
         self._writes: deque[datetime] = deque()
         self._summonses: dict[str, Summons] = {}
+        self._awaiting: dict[tuple[str, str], AwaitingCall] = {}
+        self._decided: set[tuple[str, str]] = set()
         self._pending: deque[str] = deque()
         self._working = asyncio.Lock()
         self._wake = asyncio.Event()
@@ -319,6 +392,102 @@ class Ushabti:
         self._wake.set()
         _log.warning("resumed", ushabti=self.name, by=by)
         return True
+
+    # Approval. A call escalated with NEEDS_APPROVAL waits here until an
+    # operator decides. The decision is written to Papyrus first; an approved
+    # call is then weighed again and runs only on PASS, at most once.
+
+    def awaiting(self, summons_id: str | None = None) -> list[AwaitingCall]:
+        """Calls that await approval, oldest first, for one summons or for all."""
+        found = [a for a in self._awaiting.values() if summons_id in (None, a.summons)]
+        return sorted(found, key=lambda a: a.since)
+
+    async def decide(
+        self, summons_id: str, *, approve: bool, call: str | None = None, by: str = "operator"
+    ) -> list[Decided]:
+        """Approve or deny the calls of a summons that await approval.
+
+        Every awaiting call of the summons is decided, or only ``call`` when it
+        is given. Raises ApprovalError, with nothing recorded, when there is
+        nothing to decide, or when an approval meets a halt.
+        """
+        async with self._working:
+            chosen = [a for a in self.awaiting(summons_id) if call is None or a.call == call]
+            if not chosen:
+                raise self._nothing_to_decide(summons_id, call)
+            if approve and self._halted:
+                raise ApprovalError("the ushabti is halted; resume it before approving", status=409)
+            window = timedelta(minutes=self.spell.spec.weighing.approval_window_minutes)
+            decided = [
+                await self._decide_one(awaiting, approve=approve, by=by, window=window)
+                for awaiting in chosen
+            ]
+            self._settle(summons_id, decided, by)
+            return decided
+
+    def _nothing_to_decide(self, summons_id: str, call: str | None) -> ApprovalError:
+        which = f"call {call} of summons {summons_id}" if call else f"summons {summons_id}"
+        if any(key[0] == summons_id and call in (None, key[1]) for key in self._decided):
+            return ApprovalError(f"{which} was already decided; nothing was done", status=409)
+        if summons_id in self._summonses:
+            return ApprovalError(f"{which} has no call awaiting approval", status=409)
+        return ApprovalError(f"no call of {which} awaits approval here", status=404)
+
+    async def _decide_one(
+        self, awaiting: AwaitingCall, *, approve: bool, by: str, window: timedelta
+    ) -> Decided:
+        expired = self._clock() - awaiting.since > window
+        decision = (
+            Decision.DENIED if not approve else Decision.EXPIRED if expired else Decision.APPROVED
+        )
+        self._awaiting.pop(awaiting.key, None)
+        self._decided.add(awaiting.key)
+        # The decision is recorded before the weighing and the action it allows.
+        self._record(
+            PapyrusEvent.APPROVAL,
+            {
+                "summons": awaiting.summons,
+                "call": awaiting.call,
+                "implement": awaiting.implement,
+                "decision": decision.value,
+                "by": by,
+                "waited_seconds": int((self._clock() - awaiting.since).total_seconds()),
+            },
+        )
+        if decision is Decision.DENIED:
+            return Decided(awaiting.call, awaiting.implement, decision)
+        if decision is Decision.EXPIRED:
+            return Decided(
+                awaiting.call,
+                awaiting.implement,
+                decision,
+                detail=f"waited longer than approval_window_minutes ({window} allowed)",
+            )
+        tool_call = ToolCall(
+            id=awaiting.call, name=awaiting.implement, arguments=awaiting.arguments
+        )
+        weighed, reply = await self._handle_call(
+            awaiting.summons, awaiting.field, tool_call, approved=True
+        )
+        ran = weighed.verdict is Verdict.PASS
+        return Decided(
+            awaiting.call,
+            awaiting.implement,
+            decision,
+            verdict=weighed.verdict,
+            ok=(not reply.is_error) if ran else None,
+            detail=None if ran else weighed.reason,
+        )
+
+    def _settle(self, summons_id: str, decided: list[Decided], by: str) -> None:
+        """Answer an escalated summons once none of its calls await approval."""
+        summons = self._summonses.get(summons_id)
+        if summons is None or summons.state is not SummonsState.ESCALATED:
+            return
+        if self.awaiting(summons_id):
+            return
+        parts = [f"{d.call} {d.decision.value}" for d in decided]
+        self._finish(summons, SummonsState.ANSWERED, f"decided by {by}: " + ", ".join(parts))
 
     # The vigil
 
@@ -567,7 +736,7 @@ class Ushabti:
                 break
             messages.append(completion.as_message())
             for call in completion.tool_calls:
-                result, reply = await self._handle_call(summons, call)
+                result, reply = await self._handle_call(summons.id, summons.field, call)
                 tally[result.verdict] += 1
                 messages.append(reply)
 
@@ -579,7 +748,7 @@ class Ushabti:
         return self._finish(summons, state, detail)
 
     async def _handle_call(
-        self, summons: Summons, call: ToolCall
+        self, summons_id: str, field: str | None, call: ToolCall, *, approved: bool = False
     ) -> tuple[WeighingResult, Message]:
         """Weigh one proposed call, then run it, record it, or refuse it."""
         kind = self._registry.kind_of(call.name)
@@ -591,10 +760,11 @@ class Ushabti:
                 halted=self._halted,
                 actions_in_last_hour=self._writes_in_last_hour(),
                 arguments=call.arguments,
+                approved=approved,
             )
         )
         about: dict[str, JsonValue] = {
-            "summons": summons.id,
+            "summons": summons_id,
             "call": call.id,
             "implement": call.name,
             "kind": None if kind is None else kind.value,
@@ -605,13 +775,26 @@ class Ushabti:
             "rule": weighed.rule,
             "reason": weighed.reason,
         }
+        if approved:
+            verdict["approved"] = True
+        if weighed.verdict is Verdict.NEEDS_APPROVAL:
+            # Enough to run the call later from Papyrus alone, after a restart too.
+            verdict["field"] = field
+            self._awaiting[(summons_id, call.id)] = AwaitingCall(
+                summons=summons_id,
+                call=call.id,
+                implement=call.name,
+                arguments=dict(call.arguments),
+                field=field,
+                since=self._clock(),
+            )
         refused: str | None = None
         if weighed.verdict is Verdict.DRY_RUN and kind is ImplementKind.WRITE:
             # A dry run records exactly what would have been sent. Working it out
             # reaches nothing, so it needs no verdict of its own.
             try:
                 would_send = self._registry.get(call.name).preview(
-                    call.arguments, self.spell.field_named(summons.field)
+                    call.arguments, self.spell.field_named(field)
                 )
             except ImplementError as error:
                 refused = str(error)
@@ -646,7 +829,7 @@ class Ushabti:
         try:
             implement = self._registry.get(call.name)
             data = await implement.run(
-                call.arguments, field=self.spell.field_named(summons.field), weighed=weighed
+                call.arguments, field=self.spell.field_named(field), weighed=weighed
             )
         except Exception as error:
             reason = str(error) or type(error).__name__
@@ -741,19 +924,43 @@ class Ushabti:
         return len(self._writes)
 
     def _restore(self) -> None:
-        """Rebuild state from Papyrus, so a restart forgets neither a halt nor the hourly count."""
+        """Rebuild state from Papyrus: the halt, the hourly count, and calls awaiting approval.
+
+        A summons with a call still awaiting approval is restored in its last
+        recorded state, so a decision after the restart can answer it.
+        """
         cutoff = self._clock() - _HOUR
+        latest: dict[str, PapyrusEntry] = {}
         for entry in self._papyrus.entries():
             if entry.ushabti != self.name:
                 continue
-            if entry.event is PapyrusEvent.HALT:
+            if entry.event is PapyrusEvent.SUMMONS:
+                latest[str(entry.payload.get("id"))] = entry
+            elif entry.event is PapyrusEvent.HALT:
                 self._halted = True
             elif entry.event is PapyrusEvent.RESUME:
                 self._halted = False
+            elif entry.event is PapyrusEvent.VERDICT and entry.verdict is Verdict.NEEDS_APPROVAL:
+                awaiting = AwaitingCall.from_verdict(entry)
+                if awaiting is not None:
+                    self._awaiting[awaiting.key] = awaiting
+            elif entry.event is PapyrusEvent.APPROVAL:
+                key = (str(entry.payload.get("summons")), str(entry.payload.get("call")))
+                self._awaiting.pop(key, None)
+                self._decided.add(key)
             elif (
                 entry.event is PapyrusEvent.ACTION
                 and entry.payload.get("kind") == ImplementKind.WRITE.value
                 and entry.timestamp > cutoff
             ):
                 self._writes.append(entry.timestamp)
+        for summons_id in {awaiting.summons for awaiting in self._awaiting.values()}:
+            if (found := latest.get(summons_id)) is None:
+                continue
+            try:
+                summons = Summons.model_validate(found.payload)
+            except ValidationError:
+                continue
+            if summons.state is SummonsState.ESCALATED:
+                self._remember(summons)
         self.metrics.halted.set(1 if self._halted else 0)

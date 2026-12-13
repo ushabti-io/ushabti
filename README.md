@@ -158,12 +158,16 @@ These hold out of the box. Each one must be loosened on purpose, and
   ServiceAccount restart a deployment and scale it within bounds, and nothing
   else.
 - **Papyrus is append-only.** Nothing rewrites or truncates it.
+- **Every write waits for an operator by default.** `require_approval_for:
+  [write]` holds each call until someone runs `ushabti approve` or
+  `ushabti deny`. An approved call is weighed again before it runs.
 - **Halt works without the model.** `ushabti halt` and `POST /halt` need no
   model call and take effect immediately.
 - **Secrets never live in files.** A spell may only refer to them as
   environment references such as `${ANTHROPIC_API_KEY}`.
 - **Only `/healthz` and `/metrics` answer without the admin token.** Summons,
-  halt, resume, and overseer registration all need `USHABTI_ADMIN_TOKEN`, and
+  approvals, halt, resume, and overseer registration all need
+  `USHABTI_ADMIN_TOKEN`, and
   are disabled when it is unset.
 
 ## Documentation
@@ -195,7 +199,7 @@ This repository is a scaffold. Pre-releases of the SDK are on
 and overseer images to `ghcr.io/ushabti-io`.
 
 What is implemented and tested: spell loading and validation, the weighing,
-Papyrus, the vigil loop, summons handling, halt and resume, the overseer's
+Papyrus, the vigil loop, summons handling, approval, halt and resume, the overseer's
 registry, decades and routing, the fake model provider, and minimal Anthropic
 and OpenAI-compatible providers.
 

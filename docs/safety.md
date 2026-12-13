@@ -28,7 +28,7 @@ declarative definition of the ushabti), and whether the ushabti is halted
 | 2 | The implement is not listed in the spell. | `REJECT` | `not_listed` |
 | 3 | The implement is `read`. | `PASS` | `read` |
 | 4 | The spell has `dry_run: true`. | `DRY_RUN` | `dry_run` |
-| 5 | The implement or its kind is listed in `require_approval_for`. | `NEEDS_APPROVAL` | `approval_required` |
+| 5 | The implement or its kind is listed in `require_approval_for`, and an operator has not approved this call. | `NEEDS_APPROVAL` | `approval_required` |
 | 6 | The write would exceed `max_actions_per_hour`. | `REJECT` | `rate_limited` |
 | 7 | Otherwise. | `PASS` | `allowed` |
 
@@ -46,11 +46,53 @@ What each verdict does:
 |---|---|
 | `PASS` | The implement runs. Its result or its failure is recorded. |
 | `DRY_RUN` | The call is recorded and not run. A write implement that can say what it would send, such as the Kubernetes ones, adds it to the record as `would_send`, or `would_fail` with the reason it would be refused. |
-| `NEEDS_APPROVAL` | The call is recorded and not run. The summons (the unit of work) ends in the state `escalated`, visible at `GET /summons/{id}`. |
+| `NEEDS_APPROVAL` | The call is recorded and not run. It waits for an operator, listed at `GET /approvals`, and the summons (the unit of work) ends in the state `escalated`, visible at `GET /summons/{id}`. |
 | `REJECT` | The call is recorded with the reason and not run. |
 
-`NEEDS_APPROVAL` is a dead end in this scaffold: there is no way to approve a
-call and have it run. It marks the place where an approval workflow will go.
+### Approving a call
+
+A call that got `NEEDS_APPROVAL` waits for an operator to approve or deny it.
+Both need the admin token.
+
+```bash
+curl http://127.0.0.1:8080/approvals -H "Authorization: Bearer $USHABTI_ADMIN_TOKEN"
+ushabti approve <summons-id>              # every call of the summons that waits
+ushabti deny <summons-id> --call <call-id>
+```
+
+The API is `POST /summons/{id}/approve` and `POST /summons/{id}/deny`, with an
+optional body `{"call": "<call-id>"}`. An overseer takes the same requests and
+passes each to the ushabti that holds the summons.
+
+What an approval does, in order:
+
+1. An `approval` entry is written to Papyrus: the summons, the call, the
+   decision, who made it, and how long the call waited.
+2. The exact call the model proposed, with the same arguments, is weighed
+   again. The approval meets rule 5 and nothing else, so a halt, a
+   `dry_run: true`, or the hourly limit still stops it. That verdict is written
+   to Papyrus.
+3. On `PASS`, the call runs once and its result is recorded.
+
+The model is not asked again, so it cannot change the call between the
+proposal and the approval.
+
+Other rules:
+
+- **A denial** is recorded and the call never runs.
+- **A call is decided once.** A second approval or denial is refused with
+  `409` and records nothing.
+- **A halt refuses an approval** with `409`, and the call keeps waiting. A
+  denial still works while halted.
+- **An old call expires.** A call that waited longer than
+  `spec.weighing.approval_window_minutes` (60 by default) is not run when
+  approved; the approval is recorded with the decision `expired`. Ask for the
+  action again with a new summons if it is still wanted.
+- **Waiting calls survive a restart.** They are rebuilt from Papyrus at
+  startup, along with their escalated summons and every decision already
+  made, so a restart neither loses a waiting call nor runs a decided one
+  again.
+- Once no call of an escalated summons waits, the summons moves to `answered`.
 
 ### The guard behind the gate
 
@@ -69,7 +111,7 @@ verdict. The same guard means it cannot run a write that way.
 | Default | What it protects | How to loosen it |
 |---|---|---|
 | `dry_run: true` | No write implement ever runs. | Set `spec.weighing.dry_run: false` in the spell. |
-| `require_approval_for: [write]` | Every write needs approval, so none runs even with `dry_run` off. | Set `spec.weighing.require_approval_for: []`, or list only the implements that should still need approval. |
+| `require_approval_for: [write]` | Every write waits for an operator's approval, so none runs unattended even with `dry_run` off. | Set `spec.weighing.require_approval_for: []`, or list only the implements that should still need approval. |
 | `max_actions_per_hour: 5` | At most 5 writes run in any one hour. | Raise `spec.weighing.max_actions_per_hour`. `0` allows none. |
 | A spell can only use the implements it lists. | A model cannot reach for a tool the spell did not grant. | Add the implement's name to `spec.implements`. |
 | Kubernetes RBAC is read-only. | The cluster refuses writes whatever the ushabti attempts. | Set `agent.rbac.allowWrite: true` in the Helm values and list the namespaces in `agent.rbac.writeNamespaces`. Write verbs are granted in those namespaces only, never cluster-wide, and the [admission policy](#the-admission-policy) narrows them further. |
@@ -187,7 +229,10 @@ have been made.
 
 1. List the write implement under `spec.implements`.
 2. Set `spec.weighing.dry_run: false`.
-3. Remove the implement, and `write`, from `spec.weighing.require_approval_for`.
+3. Decide whether each write needs an operator's approval. While the implement,
+   or `write`, is listed in `spec.weighing.require_approval_for`, every call
+   waits for [an approval](#approving-a-call). Remove both to let it run
+   unattended.
 4. Check that `spec.weighing.max_actions_per_hour` is what you want.
 5. On Kubernetes, set `agent.rbac.allowWrite: true` and list the namespaces it
    may change in `agent.rbac.writeNamespaces`. Check `agent.rbac.scale`. The
@@ -293,8 +338,9 @@ for Kubernetes 1.30 and 1.34.
   into the model's context. A hostile log line or resource name could try to
   steer it. The weighing limits the damage to the implements the spell lists,
   at the rate the spell allows, but it does not judge whether an allowed
-  action is wise. Approval is the control for that, and approval is not built
-  yet.
+  action is wise. Approval is the control for that: keep the write in
+  `require_approval_for`, and read the call and its arguments before you
+  approve it.
 - **A holder of the admin token.** The token is shared and all-powerful within
   a workforce. Anyone who has it can submit a summons.
 - **A hostile spell.** The person who writes the spell decides what the ushabti

@@ -10,7 +10,7 @@ from typing import Annotated
 import httpx
 import pydantic
 import structlog
-from fastapi import Depends, FastAPI, Header, HTTPException, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
 from pydantic import BaseModel, PositiveFloat, PositiveInt, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -119,6 +119,9 @@ def create_app(
     """Build the overseer's API over a workforce registry."""
     router = Router()
     http: dict[str, httpx.AsyncClient] = {}
+    # Which ushabti took which summons, so an approval reaches the one that holds it.
+    # In memory: after a restart the overseer asks every ushabti instead.
+    holders: dict[str, str] = {}
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -203,6 +206,7 @@ def create_app(
             )
             if problem is None:
                 router.delivered(member)
+                holders[summons.id] = member.name
                 _log.info("summons_routed", summons=summons.id, ushabti=member.name)
                 return SummonsRouted(id=summons.id, ushabti=member.name, decade=member.decade)
             refusals.append(f"{member.name}: {problem}")
@@ -210,6 +214,49 @@ def create_app(
             status.HTTP_409_CONFLICT,
             "no ushabti that covers it accepted the summons: " + "; ".join(refusals),
         )
+
+    async def forward_decision(summons_id: str, action: str, body: bytes) -> Response:
+        """Send an approval or a denial to the ushabti that holds the summons."""
+        members = registry.members(clock())
+        holder = holders.get(summons_id)
+        known = [m for m in members if m.name == holder and m.url]
+        targets = known or [m for m in members if m.url]
+        for member in targets:
+            try:
+                response = await http["client"].post(
+                    f"{member.url}/summons/{summons_id}/{action}",
+                    content=body or b"{}",
+                    headers=bearer(),
+                    timeout=60.0,
+                )
+            except httpx.HTTPError as error:
+                if known:
+                    raise HTTPException(
+                        status.HTTP_502_BAD_GATEWAY,
+                        f"{member.name} holds the summons and is unreachable "
+                        f"({type(error).__name__})",
+                    ) from None
+                continue
+            if response.status_code == status.HTTP_404_NOT_FOUND and not known:
+                continue
+            _log.info(f"summons_{action}", summons=summons_id, ushabti=member.name)
+            return Response(
+                response.content,
+                status_code=response.status_code,
+                media_type=response.headers.get("content-type", "application/json"),
+            )
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no ushabti holds a call of that summons")
+
+    # An approval lets a write run, so it needs the token like everything else.
+    @app.post("/summons/{summons_id}/approve", dependencies=[Depends(require_admin)])
+    async def approve(summons_id: str, request: Request) -> Response:
+        """Forward an approval to the ushabti that holds the summons."""
+        return await forward_decision(summons_id, "approve", await request.body())
+
+    @app.post("/summons/{summons_id}/deny", dependencies=[Depends(require_admin)])
+    async def deny(summons_id: str, request: Request) -> Response:
+        """Forward a denial to the ushabti that holds the summons."""
+        return await forward_decision(summons_id, "deny", await request.body())
 
     @app.post("/halt", dependencies=[Depends(require_admin)])
     async def halt() -> HaltReport:

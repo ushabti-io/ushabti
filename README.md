@@ -214,7 +214,7 @@ but cannot act.
 
 The quick start builds the images locally, so it always runs the code you have
 checked out. Each release also pushes them to `ghcr.io/ushabti-io`, tagged with
-the version.
+the version, for `linux/amd64` and `linux/arm64`.
 
 ## License
 

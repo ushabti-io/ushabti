@@ -6,6 +6,14 @@ has the steps. Entries name the pull request that made the change.
 
 ## Unreleased
 
+- Agent: an operator can approve or deny a call that the weighing escalated
+  with `NEEDS_APPROVAL`, through `GET /approvals`,
+  `POST /summons/{id}/approve` and `/deny`, or `ushabti approve` and
+  `ushabti deny`; an overseer forwards them to the ushabti that holds the
+  summons. The decision is written to Papyrus first, then an approved call is
+  weighed again and runs only on `PASS`, once. A halt refuses an approval, a
+  call older than the new `approval_window_minutes` (60 by default) expires,
+  and waiting calls are rebuilt from Papyrus after a restart (#PR).
 - SDK: `kubernetes.restart_deployment` and `kubernetes.scale_deployment` are
   built. A restart sets only the pod template's
   `kubectl.kubernetes.io/restartedAt` annotation; a scale patches

@@ -36,6 +36,7 @@ class PapyrusEvent(StrEnum):
     ACTION = "action"
     HALT = "halt"
     RESUME = "resume"
+    APPROVAL = "approval"
 
 
 class PapyrusEntry(WireModel):

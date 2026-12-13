@@ -33,6 +33,7 @@ def weigh(
     *,
     halted: bool = False,
     actions: int = 0,
+    approved: bool = False,
     **policy: Unpack[Policy],
 ) -> tuple[Verdict, str]:
     spell = make_spell(weighing=policy) if policy else make_spell()
@@ -43,6 +44,7 @@ def weigh(
             spell=spell,
             halted=halted,
             actions_in_last_hour=actions,
+            approved=approved,
         )
     )
     assert result.implement == implement
@@ -55,6 +57,7 @@ def test_policy_defaults_are_the_safe_ones() -> None:
     assert policy.dry_run is True
     assert policy.require_approval_for == ("write",)
     assert policy.max_actions_per_hour == 5
+    assert policy.approval_window_minutes == 60
 
 
 def test_rule_1_halted_rejects() -> None:
@@ -87,6 +90,23 @@ def test_rule_4_is_the_default_for_a_spell_with_no_weighing_block() -> None:
 def test_rule_5_approval_by_kind_or_by_name(entry: str) -> None:
     verdict = weigh(dry_run=False, require_approval_for=[entry], max_actions_per_hour=5)
     assert verdict == (Verdict.NEEDS_APPROVAL, WeighingRule.APPROVAL_REQUIRED)
+
+
+def test_rule_5_is_met_by_an_operators_approval() -> None:
+    policy: Policy = {"dry_run": False, "require_approval_for": ["write"]}
+    assert weigh(approved=True, **policy) == (Verdict.PASS, WeighingRule.ALLOWED)
+
+
+def test_an_approval_meets_only_rule_5() -> None:
+    policy: Policy = {"dry_run": False, "require_approval_for": ["write"]}
+    assert weigh(approved=True, halted=True, **policy)[0] is Verdict.REJECT
+    assert weigh("noop.other", approved=True, **policy)[0] is Verdict.REJECT
+    assert weigh(approved=True, dry_run=True, require_approval_for=["write"])[0] is Verdict.DRY_RUN
+    limited: Policy = {**policy, "max_actions_per_hour": 1}
+    assert weigh(approved=True, actions=1, **limited) == (
+        Verdict.REJECT,
+        WeighingRule.RATE_LIMITED,
+    )
 
 
 def test_rule_5_does_not_match_another_implements_name() -> None:

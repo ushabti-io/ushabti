@@ -154,7 +154,9 @@ Each step, in order:
 
 12. **NEEDS_APPROVAL: escalate to the operator.** The call is recorded and not
     run, and the summons ends in the state `escalated`, which the API exposes
-    at `GET /summons/{id}`. Acting on an approval is outside this scaffold.
+    at `GET /summons/{id}`. The call waits until an operator approves or
+    denies it. An approval is recorded, then the same call is weighed again
+    with rule 5 met, and runs only on `PASS`.
 
 13. **REJECT: refuse and record why.** The call is recorded with the rule that
     rejected it and the reason, and is not run.
@@ -194,6 +196,8 @@ One ushabti, on port 8080 by default:
 | `GET /summons/{id}` | Returns the summons in its current state. Needs the token. |
 | `GET /summons` | Lists the summonses this ushabti remembers, newest first. `limit` defaults to 200. Needs the token. |
 | `GET /papyrus` | Reads Papyrus as NDJSON, one entry per line, oldest first. Filters: `event` (repeatable), `since`, `summons`, `assertion`, `limit` (default 200, at most 5000, the newest kept). Needs the token. |
+| `GET /approvals` | Lists every call that waits for an operator's approval, oldest first. Needs the token. |
+| `POST /summons/{id}/approve`, `POST /summons/{id}/deny` | Approves or denies the calls of an escalated summons, or only `call` when the JSON body names one. Returns what each decision led to, `404` for a summons this ushabti does not hold, and `409` when the call was already decided or the ushabti is halted. Need the token. |
 | `POST /halt`, `POST /resume` | Halt and resume. Need the token. |
 
 The overseer, on port 8081 by default:
@@ -204,6 +208,7 @@ The overseer, on port 8081 by default:
 | `POST /here-am-i` | Registers an ushabti or notes that it answered again. Needs the token. |
 | `GET /workforce` | Lists every ushabti with its decade, spell, status, and last "Here am I". Needs the token. |
 | `POST /summons` | Routes the summons, or returns `409` with a reason. Needs the token. |
+| `POST /summons/{id}/approve`, `POST /summons/{id}/deny` | Passes the decision to the ushabti it routed the summons to, or after its own restart asks each ushabti in turn. Needs the token. |
 | `POST /halt` | Fans out halt to the whole workforce. Needs the token. |
 
 "The token" is the bearer token in `USHABTI_ADMIN_TOKEN`. When it is unset,
@@ -231,5 +236,5 @@ installs and runs without them.
 - The overseer's registry is in memory and is empty after a restart.
 - There is one overseer. Coordination between several, and leader election,
   are not built.
-- An escalated call is recorded and exposed, and nothing more. There is no
-  approval workflow.
+- An approval is one operator's decision. There is no second approver, and no
+  notification when a call starts to wait.

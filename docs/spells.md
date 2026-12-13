@@ -123,6 +123,7 @@ How strictly the weighing treats write implements.
 | `dry_run` | boolean | `true` | When true, write implements are recorded and never run. This is the default. |
 | `require_approval_for` | list of strings | `[write]` | Implement names or kinds that need operator approval. `write` covers every write implement. |
 | `max_actions_per_hour` | integer, at least 0 | `5` | How many write implements may run in any one hour. Further writes are rejected. |
+| `approval_window_minutes` | integer, greater than 0 | `60` | How long a call that needs approval may wait for it. An older call can only be denied. |
 
 ### `spec.vigil`
 

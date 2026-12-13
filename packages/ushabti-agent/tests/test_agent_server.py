@@ -189,6 +189,95 @@ def test_an_escalated_summons_is_visible_through_the_api(tmp_path: Path) -> None
     assert body["detail"] == "verdicts: 1 NEEDS_APPROVAL"
 
 
+# Approval
+
+
+@pytest.fixture
+def escalated(tmp_path: Path) -> Iterator[tuple[TestClient, World]]:
+    provider = FakeProvider([proposing(write_call())])
+    spell = make_spell(weighing={"dry_run": False, "require_approval_for": ["write"]}, maat=[])
+    world = World(tmp_path, provider=provider, spell=spell)
+    with client_for(world) as client:
+        client.post("/summons", json={"id": "op-1", "source": "operator", "reason": "Restart it."})
+        client.portal.call(world.ushabti.answer_pending)  # type: ignore[union-attr]
+        yield client, world
+
+
+def test_approvals_lists_what_awaits_an_operator(
+    escalated: tuple[TestClient, World],
+) -> None:
+    client, _ = escalated
+    assert client.get("/approvals").json() == [
+        {
+            "summons": "op-1",
+            "call": "call-1",
+            "implement": "noop.write",
+            "arguments": {"action": "restart"},
+            "field": None,
+            "since": "2026-01-02T03:04:05Z",
+        }
+    ]
+
+
+def test_an_approval_runs_the_call_and_reports_it(escalated: tuple[TestClient, World]) -> None:
+    client, world = escalated
+
+    response = client.post("/summons/op-1/approve")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "summons": "op-1",
+        "decided": [
+            {
+                "call": "call-1",
+                "implement": "noop.write",
+                "decision": "approved",
+                "verdict": "PASS",
+                "ok": True,
+                "detail": None,
+            }
+        ],
+    }
+    assert world.write.calls == [{"action": "restart"}]
+    assert world.of("approval")[0].payload["by"] == "api"
+    assert client.get("/approvals").json() == []
+    assert client.get("/summons/op-1").json()["state"] == "answered"
+
+    again = client.post("/summons/op-1/approve")
+    assert again.status_code == 409
+    assert "already decided" in again.json()["detail"]
+    assert len(world.write.calls) == 1
+
+
+def test_a_denial_names_one_call(escalated: tuple[TestClient, World]) -> None:
+    client, world = escalated
+
+    response = client.post("/summons/op-1/deny", json={"call": "call-1"})
+
+    assert response.status_code == 200
+    assert response.json()["decided"][0]["decision"] == "denied"
+    assert world.write.calls == []
+
+
+def test_an_approval_while_halted_is_409_and_changes_nothing(
+    escalated: tuple[TestClient, World],
+) -> None:
+    client, world = escalated
+    client.post("/halt")
+
+    response = client.post("/summons/op-1/approve")
+
+    assert response.status_code == 409
+    assert "halted" in response.json()["detail"]
+    assert world.write.calls == []
+    assert len(client.get("/approvals").json()) == 1
+
+
+def test_approving_an_unknown_summons_is_404(client: TestClient) -> None:
+    assert client.post("/summons/nope/approve").status_code == 404
+    assert client.post("/summons/nope/deny").status_code == 404
+
+
 # Reading Papyrus and the summonses
 
 
@@ -290,6 +379,9 @@ GUARDED = [
     ("GET", "/summons/some-id"),
     ("GET", "/summons"),
     ("GET", "/papyrus"),
+    ("GET", "/approvals"),
+    ("POST", "/summons/some-id/approve"),
+    ("POST", "/summons/some-id/deny"),
 ]
 
 

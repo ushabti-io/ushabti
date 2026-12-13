@@ -6,7 +6,7 @@ from dataclasses import field as dataclass_field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Protocol
 
-from pydantic import JsonValue, NonNegativeInt
+from pydantic import JsonValue, NonNegativeInt, PositiveInt
 
 from ushabti._base import StrictModel, WireModel
 from ushabti.implements import ImplementKind
@@ -49,6 +49,10 @@ class WeighingPolicy(StrictModel):
     max_actions_per_hour: NonNegativeInt = 5
     """How many write implements may run in any one hour. Further writes are rejected."""
 
+    approval_window_minutes: PositiveInt = 60
+    """How long a call that needs approval may wait for it. An older call can only
+    be denied."""
+
 
 @dataclass(frozen=True, slots=True)
 class WeighingRequest:
@@ -71,6 +75,10 @@ class WeighingRequest:
 
     arguments: Mapping[str, JsonValue] = dataclass_field(default_factory=dict)
     """The proposed arguments."""
+
+    approved: bool = False
+    """An operator approved this exact call, so require_approval_for is met. Every
+    other rule still applies."""
 
 
 class WeighingResult(WireModel):
@@ -102,7 +110,8 @@ class DefaultWeighing:
     2. The implement is not listed in the spell: REJECT.
     3. The implement is read: PASS.
     4. The spell has dry_run true: DRY_RUN.
-    5. The implement or its kind is listed in require_approval_for: NEEDS_APPROVAL.
+    5. The implement or its kind is listed in require_approval_for, and an
+       operator has not approved this call: NEEDS_APPROVAL.
     6. The write would exceed max_actions_per_hour: REJECT.
     7. Otherwise: PASS.
     """
@@ -140,7 +149,10 @@ class DefaultWeighing:
                 WeighingRule.DRY_RUN,
                 f"the spell has dry_run set, so {name} is recorded and not run",
             )
-        if name in policy.require_approval_for or request.kind.value in policy.require_approval_for:
+        needs_approval = (
+            name in policy.require_approval_for or request.kind.value in policy.require_approval_for
+        )
+        if needs_approval and not request.approved:
             return result(
                 Verdict.NEEDS_APPROVAL,
                 WeighingRule.APPROVAL_REQUIRED,
@@ -153,8 +165,9 @@ class DefaultWeighing:
                 f"{name} would exceed max_actions_per_hour "
                 f"({request.actions_in_last_hour} of {policy.max_actions_per_hour} already used)",
             )
+        approval = "approved by an operator" if needs_approval else "approved by policy"
         return result(
             Verdict.PASS,
             WeighingRule.ALLOWED,
-            f"{name} is listed, approved by policy, and within the hourly limit",
+            f"{name} is listed, {approval}, and within the hourly limit",
         )

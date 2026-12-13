@@ -189,8 +189,11 @@ Three tests compare the glossary, the diagrams, and the example spell with
 
 - The `proxmox.*` implements are stubs. The `prometheus.*` and `kubernetes.*`
   implements are real.
-- `NEEDS_APPROVAL` is recorded and exposed, and nothing more. There is no way
-  to approve a call yet.
+- An operator approves or denies a `NEEDS_APPROVAL` call through the API or
+  `ushabti approve` and `ushabti deny`. The approval is written to Papyrus,
+  then the call is weighed again with `WeighingRequest.approved` set, which
+  meets rule 5 and nothing else. Nobody is notified when a call starts to
+  wait.
 - A write implement can say what it would send: override `Implement.preview`.
   It must reach nothing. The runtime records it as `would_send` with a
   `DRY_RUN` verdict.

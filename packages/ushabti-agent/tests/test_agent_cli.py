@@ -1,6 +1,7 @@
 """The ushabti command."""
 
 import json
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -12,8 +13,9 @@ from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 import ushabti_agent
-from agent_testkit import LOOSE, UNHEALTHY, World, make_spell, write_spell
-from ushabti import Settings
+from agent_testkit import LOOSE, UNHEALTHY, World, make_spell, proposing, write_call, write_spell
+from ushabti import Completion, Settings
+from ushabti.models.fake import FakeProvider
 from ushabti_agent import cli
 from ushabti_agent.server import create_app
 
@@ -339,6 +341,62 @@ def test_halt_reports_an_answer_that_is_not_json(monkeypatch: pytest.MonkeyPatch
     assert "answered 502: bad gateway" in result.stderr
 
 
+@pytest.fixture
+def escalated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
+    """An ushabti with two writes awaiting approval, reached as if over the network."""
+    policy = {"dry_run": False, "require_approval_for": ["write"]}
+    provider = FakeProvider(
+        [proposing(write_call("call-1"), write_call("call-2")), Completion(content="Waiting.")]
+    )
+    world = World(tmp_path, provider=provider, spell=make_spell(weighing=policy, maat=[]))
+    app = create_app(world.ushabti, Settings(admin_token=TOKEN), background=False)
+    with TestClient(app) as client:
+        yield from _escalate(world, client, monkeypatch)
+
+
+def _escalate(world: World, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
+    summons_id = client.post(
+        "/summons",
+        json={"id": "op-1", "source": "operator", "reason": "Restart it."},
+        headers={"Authorization": f"Bearer {TOKEN}"},
+    ).json()["id"]
+    assert summons_id == "op-1"
+    client.portal.call(world.ushabti.answer_pending)  # type: ignore[union-attr]
+
+    def post(url: str, **kwargs: Any) -> Any:
+        kwargs.pop("timeout", None)
+        return client.post(httpx.URL(url).path, **kwargs)
+
+    monkeypatch.setattr(httpx, "post", post)
+    monkeypatch.setenv("USHABTI_ADMIN_TOKEN", TOKEN)
+    yield world
+
+
+def test_approve_and_deny_reach_the_ushabti(escalated: World) -> None:
+    world = escalated
+
+    denied = runner.invoke(cli.app, ["deny", "op-1", "--call", "call-1"])
+    assert denied.exit_code == 0, denied.output
+    assert "op-1 call-1 (noop.write): denied\n" in denied.stdout
+
+    approved = runner.invoke(cli.app, ["approve", "op-1"])
+    assert approved.exit_code == 0, approved.output
+    assert "op-1 call-2 (noop.write): approved, weighed PASS, ran\n" in approved.stdout
+    assert world.write.calls == [{"action": "restart"}]
+
+
+def test_approving_twice_reports_the_refusal(escalated: World) -> None:
+    world = escalated
+    assert runner.invoke(cli.app, ["approve", "op-1"]).exit_code == 0
+
+    again = runner.invoke(cli.app, ["approve", "op-1"])
+
+    assert again.exit_code == 1
+    assert "cannot approve:" in again.stderr
+    assert "answered 409: summons op-1 was already decided" in again.stderr
+    assert len(world.write.calls) == 2
+
+
 def test_version() -> None:
     result = runner.invoke(cli.app, ["version"])
     assert result.exit_code == 0
@@ -350,3 +408,5 @@ def test_no_arguments_shows_help() -> None:
     assert "check-spell" in result.output
     assert "halt" in result.output
     assert "resume" in result.output
+    assert "approve" in result.output
+    assert "deny" in result.output

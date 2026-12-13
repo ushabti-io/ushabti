@@ -6,6 +6,7 @@ has the steps. Entries name the pull request that made the change.
 
 ## Unreleased
 
+- Images: the agent and overseer images run on `python:3.15-slim` (#50).
 - Agent: an operator can approve or deny a call that the weighing escalated
   with `NEEDS_APPROVAL`, through `GET /approvals`,
   `POST /summons/{id}/approve` and `/deny`, or `ushabti approve` and

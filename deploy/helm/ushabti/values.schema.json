@@ -53,6 +53,15 @@
               "type": "array",
               "items": {"type": "string", "minLength": 1},
               "uniqueItems": true
+            },
+            "scale": {
+              "type": "object",
+              "required": ["minReplicas", "maxReplicas"],
+              "additionalProperties": false,
+              "properties": {
+                "minReplicas": {"type": "integer", "minimum": 0},
+                "maxReplicas": {"type": "integer", "minimum": 1}
+              }
             }
           }
         },

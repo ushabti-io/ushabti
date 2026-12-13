@@ -91,6 +91,8 @@ test pass. If a change touches one, say which and why.
    error message echoes a secret's value.
 9. The Helm ClusterRole is read-only. Write verbs exist only in namespaced
    Roles, behind both `agent.rbac.allowWrite` and `agent.rbac.writeNamespaces`.
+   Whenever they render, so does the admission policy that limits them to a
+   restart and a bounded scale, with no switch to turn it off.
 
 ## Code conventions
 

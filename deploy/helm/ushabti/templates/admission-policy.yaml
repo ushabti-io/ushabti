@@ -1,0 +1,140 @@
+{{- if and .Values.agent.rbac.create .Values.agent.rbac.allowWrite }}
+{{- $scale := .Values.agent.rbac.scale }}
+{{- if gt (int $scale.minReplicas) (int $scale.maxReplicas) }}
+{{- fail (printf "agent.rbac.scale.minReplicas (%d) is greater than agent.rbac.scale.maxReplicas (%d)" (int $scale.minReplicas) (int $scale.maxReplicas)) }}
+{{- end }}
+{{- $name := printf "%s-%s" (include "ushabti.fullname" .) .Release.Namespace }}
+{{- $user := printf "system:serviceaccount:%s:%s" .Release.Namespace (include "ushabti.serviceAccountName" .) }}
+# Kubernetes RBAC cannot grant "restart only": the write Role's patch verb lets
+# its holder change any part of a deployment. These policies narrow it in the
+# API server, whatever the ushabti sends. They apply to the ushabti's
+# ServiceAccount alone, in every namespace, so they still hold if the Role is
+# ever widened. Other users and controllers are not matched.
+#
+# A deployment may change in one way only: the restart annotation on its pod
+# template, the one `kubectl rollout restart` sets. Everything else in the
+# spec, and the deployment's own labels, annotations, finalizers and owners,
+# must stay as they were. A create or a delete is refused outright.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}-restart-only
+  labels:
+    {{- include "ushabti.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["apps"]
+        apiVersions: ["*"]
+        operations: ["CREATE", "UPDATE", "DELETE"]
+        resources: ["deployments"]
+  matchConditions:
+    - name: from-the-ushabti
+      expression: request.userInfo.username == {{ $user | quote }}
+  # Every check below lists what may change and compares everything else key by
+  # key, so a field a later Kubernetes adds to a Deployment is covered too.
+  variables:
+    - name: restartKey
+      expression: "'kubectl.kubernetes.io/restartedAt'"
+    # Set by the API server on every write, never by the request.
+    - name: serverFields
+      expression: "['managedFields', 'resourceVersion', 'generation']"
+    - name: newTemplate
+      expression: object.spec.template
+    - name: oldTemplate
+      expression: oldObject.spec.template
+    - name: newTemplateMeta
+      expression: "variables.newTemplate.?metadata.orValue({})"
+    - name: oldTemplateMeta
+      expression: "variables.oldTemplate.?metadata.orValue({})"
+    - name: newAnnotations
+      expression: "variables.newTemplateMeta.?annotations.orValue({})"
+    - name: oldAnnotations
+      expression: "variables.oldTemplateMeta.?annotations.orValue({})"
+  validations:
+    - expression: request.operation == 'UPDATE'
+      message: an ushabti may not create or delete a deployment
+      reason: Forbidden
+    - expression: >-
+        object.spec.all(k, k == 'template' ||
+          (k in oldObject.spec && object.spec[k] == oldObject.spec[k])) &&
+        oldObject.spec.all(k, k in object.spec)
+      message: >-
+        an ushabti may only restart a deployment; it may change its replicas
+        only through the deployments/scale subresource
+      reason: Forbidden
+    - expression: >-
+        variables.newTemplate.all(k, k == 'metadata' ||
+          (k in variables.oldTemplate && variables.newTemplate[k] == variables.oldTemplate[k])) &&
+        variables.oldTemplate.all(k, k == 'metadata' || k in variables.newTemplate) &&
+        variables.newTemplateMeta.all(k, k == 'annotations' ||
+          (k in variables.oldTemplateMeta && variables.newTemplateMeta[k] == variables.oldTemplateMeta[k])) &&
+        variables.oldTemplateMeta.all(k, k == 'annotations' || k in variables.newTemplateMeta)
+      message: an ushabti may only restart a deployment; it changed the pod template
+      reason: Forbidden
+    - expression: >-
+        variables.newAnnotations.all(k, k == variables.restartKey ||
+          (k in variables.oldAnnotations && variables.newAnnotations[k] == variables.oldAnnotations[k])) &&
+        variables.oldAnnotations.all(k, k == variables.restartKey || k in variables.newAnnotations)
+      message: >-
+        an ushabti may change no pod template annotation but
+        kubectl.kubernetes.io/restartedAt
+      reason: Forbidden
+    - expression: >-
+        object.metadata.all(k, k in variables.serverFields ||
+          (k in oldObject.metadata && object.metadata[k] == oldObject.metadata[k])) &&
+        oldObject.metadata.all(k, k in variables.serverFields || k in object.metadata)
+      message: >-
+        an ushabti may not change a deployment's own metadata: its labels,
+        annotations, finalizers or owners
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}-restart-only
+  labels:
+    {{- include "ushabti.labels" . | nindent 4 }}
+spec:
+  policyName: {{ $name }}-restart-only
+  validationActions: [Deny]
+---
+# Scaling goes through the deployments/scale subresource, and only within the
+# bounds in agent.rbac.scale.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}-scale-bounds
+  labels:
+    {{- include "ushabti.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["apps"]
+        apiVersions: ["*"]
+        operations: ["UPDATE"]
+        resources: ["deployments/scale"]
+  matchConditions:
+    - name: from-the-ushabti
+      expression: request.userInfo.username == {{ $user | quote }}
+  validations:
+    - expression: >-
+        object.spec.?replicas.orValue(0) >= {{ int $scale.minReplicas }} &&
+        object.spec.?replicas.orValue(0) <= {{ int $scale.maxReplicas }}
+      message: >-
+        an ushabti may scale a deployment to between {{ int $scale.minReplicas }}
+        and {{ int $scale.maxReplicas }} replicas (agent.rbac.scale)
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}-scale-bounds
+  labels:
+    {{- include "ushabti.labels" . | nindent 4 }}
+spec:
+  policyName: {{ $name }}-scale-bounds
+  validationActions: [Deny]
+{{- end }}

@@ -78,3 +78,30 @@ def test_the_test_values_render_an_optional_secret_reference() -> None:
     ]
     assert any(entry.get("optional") is True for entry in entries)
     assert any(not entry.get("optional", False) for entry in entries)
+
+
+def test_write_verbs_never_render_without_the_admission_policy() -> None:
+    rbac = (CHART / "templates" / "rbac.yaml").read_text(encoding="utf-8")
+    policy = (CHART / "templates" / "admission-policy.yaml").read_text(encoding="utf-8")
+    assert "{{- if .Values.agent.rbac.allowWrite }}" in rbac
+    first_line = policy.splitlines()[0]
+    assert first_line == "{{- if and .Values.agent.rbac.create .Values.agent.rbac.allowWrite }}"
+    assert "rbac.create" in rbac.splitlines()[0]
+    schema = json.loads((CHART / "values.schema.json").read_text(encoding="utf-8"))
+    rbac_keys = schema["properties"]["agent"]["properties"]["rbac"]["properties"]
+    assert not any("admission" in key.lower() for key in rbac_keys), "the policy has no off switch"
+
+
+def test_the_admission_policy_allows_only_the_restart_annotation_and_fails_closed() -> None:
+    policy = (CHART / "templates" / "admission-policy.yaml").read_text(encoding="utf-8")
+    assert "'kubectl.kubernetes.io/restartedAt'" in policy
+    assert policy.count("failurePolicy: Fail") == 2
+    assert policy.count("validationActions: [Deny]") == 2
+    assert 'resources: ["deployments"]' in policy
+    assert 'resources: ["deployments/scale"]' in policy
+    assert policy.count("request.userInfo.username == {{ $user | quote }}") == 2
+
+
+def test_the_default_scale_bounds_forbid_scaling_to_zero() -> None:
+    scale = values(CHART / "values.yaml")["agent"]["rbac"]["scale"]
+    assert scale == {"minReplicas": 1, "maxReplicas": 10}

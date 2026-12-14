@@ -204,9 +204,9 @@ class StartVm(_ProxmoxImplement):
     kind: ClassVar[ImplementKind] = ImplementKind.WRITE
     description: ClassVar[str] = (
         "Start a stopped virtual machine on a Proxmox node. The vmid must be one of the "
-        "field's vmids. Does nothing to a machine that is already running, and refuses a "
-        "template. Returns the machine's status before the call and the id of the "
-        "Proxmox task that starts it."
+        "field's vmids. Sends one start request; Proxmox refuses a machine that is "
+        "already running and a template. Returns the id of the Proxmox task that "
+        "starts it."
     )
     parameters: ClassVar[Mapping[str, JsonValue]] = {
         "type": "object",
@@ -238,32 +238,14 @@ class StartVm(_ProxmoxImplement):
     async def _run(self, arguments: Mapping[str, JsonValue], field: Field | None) -> JsonValue:
         field, node, vmid = self._target(arguments, field)
 
-        def request(api: Any) -> tuple[Any, Any]:
-            machine = api.nodes(node).qemu(vmid)
-            current = machine.status.current.get()
-            if not isinstance(current, Mapping):
-                return current, None
-            if current.get("template") or current.get("status") != "stopped":
-                return current, None
-            return current, machine.status.start.post()
+        # One request and no status read first: a halt that lands after the
+        # weighing then has no second request to slip past. Proxmox refuses a
+        # machine that is already running, and a template, on its own.
+        def request(api: Any) -> Any:
+            return api.nodes(node).qemu(vmid).status.start.post()
 
-        current, task = await self._call(field, request)
-        if not isinstance(current, Mapping):
-            raise ImplementError(f"{self.name}: Proxmox answered the status in an unexpected shape")
-        status = _text(current.get("status"))
-        if current.get("template"):
-            raise ImplementError(f"{self.name}: vmid {vmid} is a template and cannot be started")
-        result: dict[str, JsonValue] = {
-            "node": node,
-            "vmid": vmid,
-            "name": _text(current.get("name")),
-            "previous_status": status,
-            "started": task is not None,
-            "task": _text(task),
-        }
-        if task is None:
-            result["reason"] = f"the machine is {status or 'in an unknown state'}, not stopped"
-        return result
+        task = await self._call(field, request)
+        return {"node": node, "vmid": vmid, "started": True, "task": _text(task)}
 
 
 def implements() -> tuple[Implement, ...]:

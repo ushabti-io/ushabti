@@ -166,6 +166,9 @@ What halt does:
   omens (predictions that it will drift soon) are still recorded, but they
   raise no summons and no model is called.
 - A summons that arrives while halted waits in the queue.
+- A halt does not recall a request already sent. A write that passed the
+  weighing a moment before the halt still makes its one request. Each write
+  implement sends a single request for this reason.
 
 Halt survives a restart. The state is the last `halt` or `resume` line in
 Papyrus, replayed at startup. The hourly action count is rebuilt the same way,
@@ -288,9 +291,9 @@ else.
   `vmids` starts nothing, so a machine stopped on purpose stays stopped unless
   the spell names it. The read implements see every machine on the field's
   nodes.
-- It reads the machine's status first. A machine that is not `stopped`, such
-  as one that is running or paused, is left alone and the result says so. A
-  template is refused.
+- It sends one request, the start, and reads nothing first. Proxmox refuses a
+  machine that is already running, and a template, and the refusal is
+  recorded.
 - Its dry run records the request it would send, such as
   `POST /nodes/pve-node-1/qemu/101/status/start`, as `would_send`.
 - It authenticates with an API token, never a password. `token_id` and

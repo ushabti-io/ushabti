@@ -381,58 +381,26 @@ def start(api: FakeApi) -> StartVm:
     return StartVm(connect=api.connect)
 
 
-STOPPED = {"vmid": 102, "name": "k3s-agent-1", "status": "stopped"}
 UPID = "UPID:pve-a:0001:0002:0003:qmstart:102:ushabti@pve!vigil:"
 
 
-async def test_a_start_checks_the_status_then_starts_a_stopped_machine() -> None:
-    api = FakeApi(
-        answers(
-            **{
-                "GET /nodes/pve-a/qemu/102/status/current": STOPPED,
-                "POST /nodes/pve-a/qemu/102/status/start": UPID,
-            }
-        )
-    )
+async def test_a_start_sends_one_start_request_and_nothing_else() -> None:
+    api = FakeApi(answers(**{"POST /nodes/pve-a/qemu/102/status/start": UPID}))
     result = await start(api).run(
         {"node": "pve-a", "vmid": 102}, field=HOMELAB, weighed=weighed("proxmox.start_vm")
     )
-    assert result == {
-        "node": "pve-a",
-        "vmid": 102,
-        "name": "k3s-agent-1",
-        "previous_status": "stopped",
-        "started": True,
-        "task": UPID,
-    }
-    assert api.calls == [
-        ("GET", "/nodes/pve-a/qemu/102/status/current", {}),
-        ("POST", "/nodes/pve-a/qemu/102/status/start", {}),
-    ]
+    assert result == {"node": "pve-a", "vmid": 102, "started": True, "task": UPID}
+    # No status read first: a halt after the weighing has no second request to slip past.
+    assert api.calls == [("POST", "/nodes/pve-a/qemu/102/status/start", {})]
 
 
-async def test_a_running_machine_is_left_alone() -> None:
-    running = {**STOPPED, "status": "running"}
-    api = FakeApi(answers(**{"GET /nodes/pve-a/qemu/102/status/current": running}))
-    result = obj(
+async def test_proxmox_refusing_a_running_machine_is_explained() -> None:
+    error = resource_error(500, "Internal Server Error", "VM 102 already running")
+    api = FakeApi(answers(**{"POST /nodes/pve-a/qemu/102/status/start": error}))
+    with pytest.raises(ImplementError, match=r"HTTP 500 .*VM 102 already running"):
         await start(api).run(
             {"node": "pve-a", "vmid": 102}, field=HOMELAB, weighed=weighed("proxmox.start_vm")
         )
-    )
-    assert result["started"] is False
-    assert result["task"] is None
-    assert result["reason"] == "the machine is running, not stopped"
-    assert [call[0] for call in api.calls] == ["GET"]
-
-
-async def test_a_template_is_refused_and_never_started() -> None:
-    template = {**STOPPED, "template": 1}
-    api = FakeApi(answers(**{"GET /nodes/pve-a/qemu/102/status/current": template}))
-    with pytest.raises(ImplementError, match="is a template"):
-        await start(api).run(
-            {"node": "pve-a", "vmid": 102}, field=HOMELAB, weighed=weighed("proxmox.start_vm")
-        )
-    assert [call[0] for call in api.calls] == ["GET"]
 
 
 async def test_a_vmid_the_field_does_not_list_is_refused_before_any_call() -> None:

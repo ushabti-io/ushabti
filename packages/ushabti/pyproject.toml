@@ -37,6 +37,7 @@ kubernetes = [
 ]
 proxmox = [
     "proxmoxer>=2.3.0",
+    "requests>=2.34.2",
 ]
 prometheus = [
     "httpx>=0.28.1",

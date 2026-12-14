@@ -364,7 +364,7 @@ def _explain(name: str, error: Exception, secret: str | None) -> ImplementError 
     except ImportError:  # pragma: no cover  (only with the extra half installed)
         return None
     if isinstance(error, ResourceException):
-        detail = _scrub(_detail(error), secret)
+        detail = _detail(error, secret)
         return ImplementError(
             f"{name}: Proxmox answered HTTP {error.status_code} ({error.status_message}): {detail}"
         )
@@ -379,11 +379,15 @@ def _explain(name: str, error: Exception, secret: str | None) -> ImplementError 
     return None
 
 
-def _detail(error: Any) -> str:
+def _detail(error: Any, secret: str | None) -> str:
+    """The error's content and errors, scrubbed of the secret, then cut short.
+
+    Scrubbing comes first, so a secret that straddles the cut is still masked whole.
+    """
     parts = [str(error.content or "").strip()]
     if error.errors:
         parts.append(str(error.errors))
-    detail = " ".join(part for part in parts if part)
+    detail = _scrub(" ".join(part for part in parts if part), secret)
     return detail[:_DETAIL_LIMIT] or "no detail given"
 
 

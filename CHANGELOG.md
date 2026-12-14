@@ -11,7 +11,6 @@ has the steps. Entries name the pull request that made the change.
   certificate) without naming the host, and the docs say when to leave
   `ca_file` out: when the API serves a public certificate such as a
   Let's Encrypt one from ACME or Tailscale (#59).
-
 - SDK: the Proxmox implements are built. `proxmox.node_status` and
   `proxmox.list_vms` read a node and its virtual machines, and
   `proxmox.start_vm` starts a stopped machine that the field lists in the new

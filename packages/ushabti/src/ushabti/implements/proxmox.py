@@ -51,6 +51,7 @@ from ushabti.spell import expand_env, resolve_optional
 
 TIMEOUT_SECONDS: Final = 15
 _DETAIL_LIMIT: Final = 300
+_REASON_LIMIT: Final = 60
 _MASK: Final = "********"
 
 _NODE: dict[str, JsonValue] = {
@@ -364,9 +365,12 @@ def _explain(name: str, error: Exception, secret: str | None) -> ImplementError 
     except ImportError:  # pragma: no cover  (only with the extra half installed)
         return None
     if isinstance(error, ResourceException):
+        # proxmoxer fills status_message from a fixed table of reason phrases, not
+        # from the server, but it is scrubbed and cut too in case that changes.
+        reason = _scrub(str(error.status_message or ""), secret)[:_REASON_LIMIT]
         detail = _detail(error, secret)
         return ImplementError(
-            f"{name}: Proxmox answered HTTP {error.status_code} ({error.status_message}): {detail}"
+            f"{name}: Proxmox answered HTTP {error.status_code} ({reason}): {detail}"
         )
     if isinstance(error, requests.exceptions.SSLError):
         return ImplementError(

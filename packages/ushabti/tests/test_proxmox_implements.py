@@ -525,6 +525,15 @@ async def test_a_secret_across_the_cut_is_masked_before_cutting() -> None:
     assert str(caught.value).endswith("x" * 290 + "********")
 
 
+async def test_a_status_message_is_scrubbed_and_cut_too() -> None:
+    error = resource_error(401, f"Unauthorized {SECRET}" + "y" * 200, "denied")
+    api = FakeApi(answers(**{"GET /nodes": error}))
+    with pytest.raises(ImplementError) as caught:
+        await NodeStatus(connect=api.connect).run({"node": "pve-a"}, field=HOMELAB)
+    assert SECRET not in str(caught.value)
+    assert "y" * 100 not in str(caught.value)
+
+
 async def test_a_long_detail_is_cut_short() -> None:
     error = resource_error(500, "Internal Server Error", "x" * 1000)
     api = FakeApi(answers(**{"GET /nodes": error}))

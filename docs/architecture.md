@@ -231,8 +231,8 @@ installs and runs without them.
 
 ## What is not built yet
 
-- The `proxmox.*` implements are stubs. The `prometheus.*` and `kubernetes.*`
-  implements are real.
+- The `proxmox.*` implements are tested only against a fake client. They
+  have not run against a live Proxmox host.
 - The overseer's registry is in memory and is empty after a restart.
 - There is one overseer. Coordination between several, and leader election,
   are not built.

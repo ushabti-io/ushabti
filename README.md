@@ -14,8 +14,9 @@ Proxmox, with Prometheus metrics.
 
 > **Status: scaffold.** The interfaces, data models, wiring, safety gate, audit
 > log, and tests are real. The Prometheus implements and the Kubernetes
-> implements work against real systems. The Proxmox implements are declared
-> stubs that raise `NotImplementedError`. See [Status](#status).
+> implements work against real systems. The Proxmox implements are built and
+> tested against a fake client; they have not yet run against a live host.
+> See [Status](#status).
 
 ## The name
 
@@ -217,8 +218,14 @@ An ushabti can also act on a cluster: `kubernetes.restart_deployment` and
 Kubernetes, the chart's admission policy. Every spell still starts on
 `dry_run: true`, which records the exact patch each write would have sent.
 
-What is a stub: the `proxmox.*` implements. Each is declared with its kind and
-its parameters, and raises `NotImplementedError`.
+The `proxmox.*` implements are built: `proxmox.node_status` and
+`proxmox.list_vms` read a node and its virtual machines, and
+`proxmox.start_vm` starts a stopped machine that the field lists in `vmids`.
+They authenticate with an API token, never a password, and always check the
+API's certificate. They are tested against a fake client and have not yet run
+against a live Proxmox host;
+[`examples/spells/proxmox-watcher.yaml`](examples/spells/proxmox-watcher.yaml)
+shows a field for them. No implement is a stub any more.
 
 The quick start builds the images locally, so it always runs the code you have
 checked out. Each release also pushes them to `ghcr.io/ushabti-io`, tagged with

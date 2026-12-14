@@ -19,8 +19,8 @@ FROM python:3.15-slim AS build
 COPY --from=uv /uv /bin/uv
 
 # Extras of ushabti-agent to install. The default covers both model providers
-# and the Prometheus implements. Add kubernetes or proxmox once those are built.
-ARG EXTRAS="anthropic openai prometheus kubernetes"
+# and the Prometheus, Kubernetes, and Proxmox implements.
+ARG EXTRAS="anthropic openai prometheus kubernetes proxmox"
 
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \

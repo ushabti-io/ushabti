@@ -110,10 +110,8 @@ test pass. If a change touches one, say which and why.
   descriptions in [docs/spells.md](docs/spells.md).
 - Never hard-code a model ID. The one exception is the Anthropic provider's
   default in `models/anthropic.py`.
-- Three implements under `implements/`, the Proxmox ones, are scaffold stubs,
-  marked `# TODO(scaffold):` and raising
-  `NotImplementedError`. To build one, keep its `name`, `kind`, and
-  `parameters`, write `_run`, and delete the marker.
+- No implement under `implements/` is a scaffold stub any more. A test fails
+  if one is marked `# TODO(scaffold):` or raises `NotImplementedError`.
 - `docs/spells.md` is generated. Do not edit it. After changing a model or an
   implement, run `uv run python -m ushabti.reference > docs/spells.md`. A test
   fails when it is stale.
@@ -187,8 +185,8 @@ Three tests compare the glossary, the diagrams, and the example spell with
 
 ## Known gaps
 
-- The `proxmox.*` implements are stubs. The `prometheus.*` and `kubernetes.*`
-  implements are real.
+- The `proxmox.*` implements are tested only against a fake client. They
+  have not run against a live Proxmox host.
 - An operator approves or denies a `NEEDS_APPROVAL` call through the API or
   `ushabti approve` and `ushabti deny`. The approval is written to Papyrus,
   then the call is weighed again with `WeighingRequest.approved` set, which

@@ -238,6 +238,9 @@ have been made.
    may change in `agent.rbac.writeNamespaces`. Check `agent.rbac.scale`. The
    cluster must be Kubernetes 1.30 or newer for the
    [admission policy](#the-admission-policy).
+   On Proxmox, list the machines it may start in the field's `vmids`, and give
+   its API token `VM.PowerMgmt` on those machines only. See
+   [The Proxmox write](#the-proxmox-write).
 6. Make sure Papyrus is on persistent storage, so a halt survives a restart.
 7. Set an admin token, so the ushabti can be halted.
 
@@ -274,6 +277,34 @@ little as they can, so that each patch is one the admission policy admits.
 The agent does not know `agent.rbac.writeNamespaces`. A namespace the field
 lists but the chart does not grant is refused by RBAC, and the refusal is
 recorded as a failed action.
+
+## The Proxmox write
+
+`proxmox.start_vm` starts one stopped QEMU virtual machine and does nothing
+else.
+
+- It refuses, before it opens a connection, a node the field does not list in
+  `nodes` and a machine the field does not list in `vmids`. A field with no
+  `vmids` starts nothing, so a machine stopped on purpose stays stopped unless
+  the spell names it. The read implements see every machine on the field's
+  nodes.
+- It reads the machine's status first. A machine that is not `stopped`, such
+  as one that is running or paused, is left alone and the result says so. A
+  template is refused.
+- Its dry run records the request it would send, such as
+  `POST /nodes/pve-node-1/qemu/101/status/start`, as `would_send`.
+- It authenticates with an API token, never a password. `token_id` and
+  `token_secret` must be environment references, and no error message echoes
+  the secret. Certificates are always checked, against `ca_file` when it is
+  set. There is no switch to turn the check off.
+
+Proxmox has its own permission check, and it holds even if the agent is wrong.
+Give the token the least it needs. As the Proxmox API viewer describes them, the
+reads need `Sys.Audit` on the nodes, `VM.Audit` on the machines, and
+`Datastore.Audit` on the storages: the built-in `PVEAuditor` role covers them.
+A start also needs `VM.PowerMgmt` on the machine. Grant that on `/vms/<vmid>`
+for each machine in `vmids`, not on `/vms` as a whole. A token with privilege
+separation, the default, has only the permissions granted to the token itself.
 
 ## The admission policy
 
@@ -348,6 +379,7 @@ for Kubernetes 1.30 and 1.34.
 - **Restarts and scales that are allowed but unwise.** The admission policy
   limits what kind of change an ushabti makes, not how often or to which
   deployment. A restart loop within the namespaces you list is still possible
-  up to `max_actions_per_hour`.
+  up to `max_actions_per_hour`. The same holds for starting a Proxmox machine
+  that the field lists.
 
 Report a vulnerability as described in [SECURITY.md](../SECURITY.md).

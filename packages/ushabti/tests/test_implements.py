@@ -33,17 +33,6 @@ DECLARED = {
     "prometheus.query": ImplementKind.READ,
     "prometheus.query_range": ImplementKind.READ,
 }
-# The Prometheus and Kubernetes implements are built. The Proxmox ones are scaffold stubs.
-BUILT = {
-    "prometheus.query",
-    "prometheus.query_range",
-    "kubernetes.list_pods",
-    "kubernetes.get_deployment",
-    "kubernetes.restart_deployment",
-    "kubernetes.scale_deployment",
-}
-STUBS = {name: kind for name, kind in DECLARED.items() if name not in BUILT}
-
 WRITES = [i for i in builtin_implements() if i.kind is ImplementKind.WRITE]
 READS = [i for i in builtin_implements() if i.kind is ImplementKind.READ]
 
@@ -124,32 +113,20 @@ async def test_the_field_reaches_the_implement() -> None:
     assert seen == [field]
 
 
-# The scaffold stubs
+# Every declared operation is built
 
 
 def test_every_declared_operation_has_its_kind() -> None:
     registry = default_registry()
     assert {name: registry.get(name).kind for name in DECLARED} == DECLARED
     assert set(registry.names()) == {*DECLARED, "noop.read", "noop.write"}
-    assert len(STUBS) == 3
 
 
-@pytest.mark.parametrize("name", sorted(STUBS))
-async def test_every_stub_raises_not_implemented_and_says_what_is_missing(name: str) -> None:
-    implement = default_registry().get(name)
-    verdict = weighed(name) if implement.kind is ImplementKind.WRITE else None
-    with pytest.raises(NotImplementedError) as caught:
-        await implement.run({}, weighed=verdict)
-    message = str(caught.value)
-    assert name in message
-    assert "not implemented yet" in message
-    assert "extra" in message
-
-
-@pytest.mark.parametrize("name", sorted(STUBS))
-def test_every_stub_is_marked_todo_scaffold(name: str) -> None:
-    source = inspect.getsource(type(default_registry().get(name))._run)
-    assert "# TODO(scaffold):" in source
+@pytest.mark.parametrize("name", sorted(DECLARED))
+def test_no_implement_is_left_a_scaffold_stub(name: str) -> None:
+    source = inspect.getsource(type(default_registry().get(name)))
+    assert "TODO(scaffold)" not in source
+    assert "NotImplementedError" not in source
 
 
 @pytest.mark.parametrize("implement", builtin_implements(), ids=lambda i: i.name)

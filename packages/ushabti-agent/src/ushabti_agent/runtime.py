@@ -115,6 +115,17 @@ def _cut(value: JsonValue) -> JsonValue:
     return value
 
 
+def _shown(value: JsonValue) -> str:
+    """An observed value for a summons reason. A whole-number float reads as an integer.
+
+    Prometheus returns every sample as a float, so a count of 1 arrives as 1.0.
+    Only the reason changes; Papyrus keeps the value the implement returned.
+    """
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return json.dumps(value)
+
+
 def utc_now() -> datetime:
     return datetime.now(UTC)
 
@@ -671,8 +682,9 @@ class Ushabti:
             id=self._ids(),
             source=SummonsSource.VIGIL,
             reason=(
-                f"Ma'at assertion {isfet.assertion} does not hold. {isfet.description} "
-                f"Expected {isfet.expected}; observed {json.dumps(isfet.observed)}."
+                f"Ma'at assertion {isfet.assertion} does not hold: "
+                f"observed {_shown(isfet.observed)}, expected {isfet.expected}. "
+                f"Healthy: {isfet.description}"
             ),
             field=isfet.field,
             cause=isfet.id,
@@ -686,9 +698,9 @@ class Ushabti:
             id=self._ids(),
             source=SummonsSource.VIGIL,
             reason=(
-                f"Ma'at assertion {omen.assertion} still holds but is predicted to break. "
-                f"{omen.description} Warning met: {omen.warning}; "
-                f"observed {json.dumps(omen.observed)}."
+                f"Ma'at assertion {omen.assertion} still holds but is predicted to break: "
+                f"observed {_shown(omen.observed)}, warning {omen.warning} is met. "
+                f"Healthy: {omen.description}"
             ),
             field=omen.field,
             cause=omen.id,

@@ -519,10 +519,56 @@ async def test_a_connection_failure_does_not_echo_the_server() -> None:
     assert "example.invalid" not in str(caught.value)
 
 
-async def test_a_certificate_failure_points_at_ca_file() -> None:
+async def test_a_certificate_failure_without_a_reason_points_at_ca_file() -> None:
     api = FakeApi(answers(**{"GET /nodes": requests.exceptions.SSLError("self-signed")}))
     with pytest.raises(ImplementError, match="set the field's ca_file"):
         await NodeStatus(connect=api.connect).run({"node": "pve-a"}, field=HOMELAB)
+
+
+def certificate_error(code: int, message: str) -> Exception:
+    """A certificate failure wrapped the way requests and urllib3 wrap it."""
+    import ssl
+
+    import urllib3
+
+    cause = ssl.SSLCertVerificationError(1, f"[SSL: CERTIFICATE_VERIFY_FAILED] {message}")
+    cause.verify_code = code
+    cause.verify_message = message
+    inner = urllib3.exceptions.SSLError(cause)
+    inner.__cause__ = cause
+    retry = urllib3.exceptions.MaxRetryError(None, "/api2/json/nodes", reason=inner)  # type: ignore[arg-type]
+    outer: Exception = requests.exceptions.SSLError(retry)
+    outer.__cause__ = retry
+    return outer
+
+
+@pytest.mark.parametrize(
+    ("code", "message", "expected"),
+    [
+        (20, "unable to get local issuer certificate", "not signed by a trusted certificate"),
+        (19, "self-signed certificate in certificate chain", "not signed by a trusted"),
+        (
+            62,
+            "Hostname mismatch, certificate is not valid for 'pve.example.invalid'.",
+            "host name or address is not one the certificate names",
+        ),
+        (64, "IP address mismatch, certificate is not valid for '192.0.2.10'.", "or address"),
+        (10, "certificate has expired", "has expired"),
+        (9, "certificate is not yet valid", "not valid yet"),
+        (99, "something new pve.example.invalid", "set the field's ca_file"),
+    ],
+)
+async def test_a_certificate_failure_says_why_without_naming_the_host(
+    code: int, message: str, expected: str
+) -> None:
+    api = FakeApi(answers(**{"GET /nodes": certificate_error(code, message)}))
+    with pytest.raises(ImplementError, match=expected) as caught:
+        await NodeStatus(connect=api.connect).run({"node": "pve-a"}, field=HOMELAB)
+    assert "example.invalid" not in str(caught.value)
+    assert "192.0.2.10" not in str(caught.value)
+    assert str(caught.value).startswith(
+        "proxmox.node_status: could not verify the Proxmox API's certificate (SSLError): "
+    )
 
 
 async def test_an_unexpected_error_is_not_swallowed() -> None:

@@ -19,7 +19,11 @@ and the virtual machines it may start::
 
 Only API tokens are supported, never a password, and the token is always an
 environment reference. Certificates are always checked: against ``ca_file``
-when it is set, otherwise against the system's trust store. An implement refuses
+when it is set, otherwise against the CA bundle that requests uses (certifi).
+Set ``ca_file`` only when the API serves the certificate the cluster's own CA
+signs. When it serves a certificate from a public CA, such as a Let's Encrypt
+certificate that ACME or Tailscale issued, leave ``ca_file`` out and use the
+host name that certificate names in ``endpoint``. An implement refuses
 a node the field does not list before it makes any call, and
 ``proxmox.start_vm`` refuses a virtual machine the field does not list in
 ``vmids``.
@@ -356,12 +360,64 @@ def _explain(name: str, error: Exception, secret: str | None) -> ImplementError 
         )
     if isinstance(error, requests.exceptions.SSLError):
         return ImplementError(
-            f"{name}: could not verify the Proxmox API's certificate (SSLError); set the "
-            "field's ca_file to the certificate authority that signs it"
+            f"{name}: could not verify the Proxmox API's certificate (SSLError): "
+            f"{_certificate_reason(error)}"
         )
     if isinstance(error, requests.exceptions.RequestException | TimeoutError | OSError):
         # The error text can carry the server address; the type name is enough.
         return ImplementError(f"{name}: could not reach Proxmox ({type(error).__name__})")
+    return None
+
+
+_NAME_MISMATCH: Final = frozenset({62, 64})  # host name, IP address
+_UNTRUSTED: Final = frozenset({2, 18, 19, 20, 21})
+_EXPIRED: Final = 10
+_NOT_YET_VALID: Final = 9
+
+
+def _certificate_reason(error: BaseException) -> str:
+    """Why the certificate check failed, in words of our own.
+
+    OpenSSL's own message can name the host, so only its verify code is read,
+    from the ``ssl.SSLCertVerificationError`` somewhere in the error's chain.
+    """
+    code = _verify_code(error)
+    if code in _NAME_MISMATCH:
+        return (
+            "the endpoint's host name or address is not one the certificate names; "
+            "use a name it lists in the field's endpoint"
+        )
+    if code in _UNTRUSTED:
+        return (
+            "it is not signed by a trusted certificate authority (unable to get the "
+            "issuer certificate); set the field's ca_file to the authority that signs "
+            "it, or, if the API serves a public certificate such as Let's Encrypt's, "
+            "leave ca_file out and use the host name that certificate names"
+        )
+    if code == _EXPIRED:
+        return "the certificate has expired"
+    if code == _NOT_YET_VALID:
+        return "the certificate is not valid yet; check the clocks"
+    return "set the field's ca_file to the certificate authority that signs it"
+
+
+def _verify_code(error: BaseException) -> int | None:
+    """The verify code of the first certificate error in the chain, if any."""
+    import ssl
+
+    seen: set[int] = set()
+    pending: list[object] = [error]
+    while pending:
+        current = pending.pop(0)
+        if not isinstance(current, BaseException) or id(current) in seen:
+            continue
+        seen.add(id(current))
+        if isinstance(current, ssl.SSLCertVerificationError):
+            code = getattr(current, "verify_code", None)
+            return code if isinstance(code, int) else None
+        # requests and urllib3 wrap the ssl error in args, reason, and causes.
+        pending.extend(current.args)
+        pending.extend((getattr(current, "reason", None), current.__cause__, current.__context__))
     return None
 
 

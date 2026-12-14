@@ -6,6 +6,13 @@ has the steps. Entries name the pull request that made the change.
 
 ## Unreleased
 
+- Agent: a vigil summons reason now says what is wrong first, as
+  `does not hold: observed 1, expected value eq 0.`, then labels the
+  assertion's description with `Healthy:`. A whole-number observation reads
+  as `1`, not `1.0`. When the observation holds labelled Prometheus series,
+  the reason names up to five of them. The `metrics-watcher` example keeps
+  the `namespace` and `deployment` labels so its summons can name the
+  deployment (#56).
 - Images: the agent and overseer images run on `python:3.15-slim` (#50).
 - Agent: an operator can approve or deny a call that the weighing escalated
   with `NEEDS_APPROVAL`, through `GET /approvals`,

@@ -68,8 +68,8 @@ async def test_one_tick_end_to_end_writes_exactly_these_papyrus_entries(tmp_path
         "id": "id-2",
         "source": "vigil",
         "reason": (
-            "Ma'at assertion service-healthy does not hold. The service reports healthy. "
-            "Expected healthy eq true; observed false."
+            "Ma'at assertion service-healthy does not hold: observed false, "
+            "expected healthy eq true. Healthy: The service reports healthy."
         ),
         "field": "test-field",
         "implement": None,
@@ -529,6 +529,60 @@ async def test_balance_restored_is_recorded_and_new_drift_raises_again(tmp_path:
     }
 
 
+async def test_a_whole_number_float_reads_as_an_integer_in_the_reason(tmp_path: Path) -> None:
+    replicas = {
+        "id": "deployments-have-their-replicas",
+        "description": "Every deployment has as many available replicas as it asks for.",
+        "observe": {"implement": "noop.read", "arguments": {"value": 1.0}},
+        "expect": {"path": "value", "op": "eq", "value": 0},
+    }
+    world = World(tmp_path, provider=FakeProvider(), spell=make_spell(maat=[replicas]))
+    report = await world.ushabti.once()
+
+    assert report.isfet[0].observed == 1.0, "Papyrus keeps the value the implement returned"
+    assert report.raised[0].reason == (
+        "Ma'at assertion deployments-have-their-replicas does not hold: "
+        "observed 1, expected value eq 0. "
+        "Healthy: Every deployment has as many available replicas as it asks for."
+    )
+
+
+async def test_the_reason_names_the_labelled_series_it_saw(tmp_path: Path) -> None:
+    samples = [
+        {"metric": {"namespace": "web", "deployment": f"app-{n}"}, "timestamp": 1.0, "value": 2.0}
+        for n in range(7)
+    ]
+    replicas = {
+        "id": "deployments-have-their-replicas",
+        "description": "Every deployment has as many available replicas as it asks for.",
+        "observe": {"implement": "noop.read", "arguments": {"count": 7, "samples": samples}},
+        "expect": {"path": "count", "op": "eq", "value": 0},
+    }
+    world = World(tmp_path, provider=FakeProvider(), spell=make_spell(maat=[replicas]))
+    report = await world.ushabti.once()
+
+    named = "; ".join(f'{{deployment="app-{n}", namespace="web"}}' for n in range(5))
+    assert report.raised[0].reason == (
+        "Ma'at assertion deployments-have-their-replicas does not hold: "
+        f"observed 7, expected count eq 0. Series: {named} and 2 more. "
+        "Healthy: Every deployment has as many available replicas as it asks for."
+    )
+
+
+async def test_an_aggregated_observation_names_no_series(tmp_path: Path) -> None:
+    observation = {"value": 1.0, "samples": [{"metric": {}, "timestamp": 1.0, "value": 1.0}]}
+    replicas = {
+        "id": "deployments-have-their-replicas",
+        "description": "Every deployment has as many available replicas as it asks for.",
+        "observe": {"implement": "noop.read", "arguments": observation},
+        "expect": {"path": "value", "op": "eq", "value": 0},
+    }
+    world = World(tmp_path, provider=FakeProvider(), spell=make_spell(maat=[replicas]))
+    report = await world.ushabti.once()
+
+    assert "Series:" not in report.raised[0].reason
+
+
 async def test_an_omen_raises_a_summons_while_ma_at_still_holds(tmp_path: Path) -> None:
     disk = {
         "id": "disk-has-room",
@@ -543,7 +597,11 @@ async def test_an_omen_raises_a_summons_while_ma_at_still_holds(tmp_path: Path) 
     assert world.events() == ["vigil_tick", "observation", "omen", "summons", "proposal", "summons"]
     assert report.isfet == ()
     assert report.omens[0].warning == "used_percent ge 80"
-    assert "is predicted to break" in report.raised[0].reason
+    assert report.raised[0].reason == (
+        "Ma'at assertion disk-has-room still holds but is predicted to break: "
+        "observed 85, warning used_percent ge 80 is met. "
+        "Healthy: The disk stays below 90 percent."
+    )
     assert report.raised[0].cause == report.omens[0].id
     assert report.answered[0].detail == "no implement calls were proposed"
 

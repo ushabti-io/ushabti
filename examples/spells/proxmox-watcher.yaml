@@ -18,7 +18,8 @@ spec:
       endpoint: ${PROXMOX_URL}               # the API, such as https://pve.example.invalid:8006
       token_id: ${PROXMOX_TOKEN_ID}          # an API token, user@realm!name; never a password
       token_secret: ${PROXMOX_TOKEN_SECRET}
-      # ca_file: /etc/ushabti/pve-root-ca.pem  # when the API certificate is the cluster's own
+      # ca_file: /etc/ushabti/pve-root-ca.pem  # only when the API serves the cluster CA's
+      #   certificate; with a public one (ACME, Tailscale) leave it out and use its host name
       nodes: [pve-node-1, pve-node-2]
       vmids: [101, 102]                      # the only machines proxmox.start_vm may start
     - name: homelab-metrics

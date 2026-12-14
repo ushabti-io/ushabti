@@ -68,8 +68,12 @@ class Field(StrictModel):
     ca_file: str | None = None
     """Path to a PEM file of the certificate authorities that sign the Proxmox
     API's certificate, such as a copy of the cluster's `pve-root-ca.pem`. May be
-    an environment reference. Without it the system's trust store is used. There
-    is no way to turn certificate checks off. Only valid when `kind` is `proxmox`."""
+    an environment reference; an unset one is an error, not "no file". Without
+    it the CA bundle of the `requests` library (certifi) is used. Leave it out
+    when the API serves a public certificate, such as a Let's Encrypt one that
+    ACME or Tailscale issued, and use the host name that certificate names in
+    `endpoint`. There is no way to turn certificate checks off. Only valid when
+    `kind` is `proxmox`."""
 
     endpoint: str | None = None
     """Base URL of the field, usually an environment reference such as

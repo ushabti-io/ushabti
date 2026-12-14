@@ -299,7 +299,16 @@ else.
 - It authenticates with an API token, never a password. `token_id` and
   `token_secret` must be environment references, and no error message echoes
   the secret. Certificates are always checked, against `ca_file` when it is
-  set. There is no switch to turn the check off.
+  set and against the CA bundle of the `requests` library (certifi) when it is
+  not. There is no switch to turn the check off.
+- Which of the two to use depends on the certificate the API serves. With the
+  certificate the cluster's own CA signs, the default, set `ca_file` to a copy
+  of `/etc/pve/pve-root-ca.pem`. With a public one, such as a Let's Encrypt
+  certificate that the Proxmox ACME client or Tailscale issued, leave
+  `ca_file` out and set `endpoint` to the host name that certificate names.
+  This prints both the issuer and the names:
+  `openssl s_client -connect <host>:8006 </dev/null 2>/dev/null | openssl x509 -noout -issuer -ext subjectAltName`.
+  A certificate error says which of the two is wrong, without naming the host.
 
 Proxmox has its own permission check, and it holds even if the agent is wrong.
 Give the token the least it needs. As the Proxmox API viewer describes them, the

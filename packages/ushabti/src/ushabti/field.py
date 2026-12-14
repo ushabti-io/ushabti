@@ -1,11 +1,12 @@
 """A field: a target an ushabti tends."""
 
 from enum import StrEnum
-from typing import Final, Self
+from typing import Annotated, Final, Self
 
-from pydantic import NonNegativeInt, PositiveInt, model_validator
+from pydantic import Field as Constraint
+from pydantic import NonNegativeInt, PositiveInt, StrictInt, model_validator
 
-from ushabti._base import Name, StrictModel
+from ushabti._base import Name, SecretReference, StrictModel
 
 DEFAULT_MIN_REPLICAS: Final = 1
 DEFAULT_MAX_REPLICAS: Final = 10
@@ -47,10 +48,33 @@ class Field(StrictModel):
     when `kind` is `kubernetes`."""
 
     nodes: tuple[str, ...] = ()
-    """Proxmox node names to tend. Only valid when `kind` is `proxmox`."""
+    """Proxmox node names to tend. The Proxmox implements refuse any other node.
+    Only valid when `kind` is `proxmox`."""
+
+    vmids: tuple[Annotated[StrictInt, Constraint(gt=0)], ...] = ()
+    """Numeric ids of the virtual machines `proxmox.start_vm` may start. It starts
+    nothing that is not listed, so a machine stopped on purpose stays stopped
+    unless the spell names it. The read implements see every machine on the
+    field's nodes. Only valid when `kind` is `proxmox`."""
+
+    token_id: SecretReference | None = None
+    """Proxmox API token id, in the form `user@realm!name`, as an environment
+    reference such as `${PROXMOX_TOKEN_ID}`. Only valid when `kind` is `proxmox`."""
+
+    token_secret: SecretReference | None = None
+    """Proxmox API token secret, as an environment reference such as
+    `${PROXMOX_TOKEN_SECRET}`. Only valid when `kind` is `proxmox`."""
+
+    ca_file: str | None = None
+    """Path to a PEM file of the certificate authorities that sign the Proxmox
+    API's certificate, such as a copy of the cluster's `pve-root-ca.pem`. May be
+    an environment reference. Without it the system's trust store is used. There
+    is no way to turn certificate checks off. Only valid when `kind` is `proxmox`."""
 
     endpoint: str | None = None
-    """Base URL of the field, usually an environment reference such as `${PROMETHEUS_URL}`."""
+    """Base URL of the field, usually an environment reference such as
+    `${PROMETHEUS_URL}`. For Proxmox, the API's `https://` URL with its port,
+    such as `https://pve.example.invalid:8006`."""
 
     @model_validator(mode="after")
     def _keys_match_kind(self) -> Self:
@@ -58,6 +82,10 @@ class Field(StrictModel):
             raise ValueError("namespaces is only valid when kind is kubernetes")
         if self.nodes and self.kind is not FieldKind.PROXMOX:
             raise ValueError("nodes is only valid when kind is proxmox")
+        if self.kind is not FieldKind.PROXMOX:
+            for key in ("vmids", "token_id", "token_secret", "ca_file"):
+                if getattr(self, key):
+                    raise ValueError(f"{key} is only valid when kind is proxmox")
         if self.context is not None and self.kind is not FieldKind.KUBERNETES:
             raise ValueError("context is only valid when kind is kubernetes")
         if self.kind is not FieldKind.KUBERNETES and (

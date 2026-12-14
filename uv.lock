@@ -2003,6 +2003,7 @@ prometheus = [
 ]
 proxmox = [
     { name = "proxmoxer" },
+    { name = "requests" },
 ]
 
 [package.metadata]
@@ -2015,6 +2016,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.14.3" },
     { name = "pydantic-settings", specifier = ">=2.16.2" },
     { name = "pyyaml", specifier = ">=6.0.3" },
+    { name = "requests", marker = "extra == 'proxmox'", specifier = ">=2.34.2" },
     { name = "structlog", specifier = ">=26.1.0" },
 ]
 provides-extras = ["anthropic", "openai", "kubernetes", "proxmox", "prometheus"]
@@ -2106,7 +2108,7 @@ dev = [
     { name = "pytest-cov" },
     { name = "ruff" },
     { name = "types-pyyaml" },
-    { name = "ushabti", extra = ["anthropic", "kubernetes", "openai"] },
+    { name = "ushabti", extra = ["anthropic", "kubernetes", "openai", "proxmox"] },
 ]
 
 [package.metadata]
@@ -2126,7 +2128,7 @@ dev = [
     { name = "pytest-cov", specifier = ">=7.1.0" },
     { name = "ruff", specifier = ">=0.17.4" },
     { name = "types-pyyaml", specifier = ">=6.0.12.20261103" },
-    { name = "ushabti", extras = ["anthropic", "kubernetes", "openai"], editable = "packages/ushabti" },
+    { name = "ushabti", extras = ["anthropic", "kubernetes", "openai", "proxmox"], editable = "packages/ushabti" },
 ]
 
 [[package]]

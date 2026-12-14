@@ -7,13 +7,15 @@ from dataclasses import dataclass
 from datetime import timedelta
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, Final, Literal, Self
+from typing import Final, Literal, Self
 
 import pydantic
 import yaml
-from pydantic import AfterValidator, ConfigDict, JsonValue, PositiveInt, SecretStr, model_validator
+from pydantic import ConfigDict, JsonValue, PositiveInt, SecretStr, model_validator
 
 from ushabti._base import Duration, Name, StrictModel
+from ushabti._base import SecretReference as SecretReference
+from ushabti._base import is_env_reference as is_env_reference
 from ushabti.errors import SpellError, UnresolvedEnvError
 from ushabti.field import Field
 from ushabti.implements import ImplementKind, ImplementRegistry, default_registry
@@ -23,7 +25,6 @@ from ushabti.weighing import WeighingPolicy
 API_VERSION: Final = "ushabti/v1alpha1"
 
 ENV_REFERENCE: Final = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
-_WHOLE_REFERENCE: Final = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$")
 
 # Splits snake_case, kebab-case, and camelCase keys into words.
 _WORDS: Final = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
@@ -38,11 +39,6 @@ def is_secret_key(key: str) -> bool:
     ``max_tokens`` and ``monkey`` do not.
     """
     return any(word.lower() in _SECRET_WORDS for word in _WORDS.findall(key))
-
-
-def is_env_reference(value: object) -> bool:
-    """Whether a value is exactly one environment reference, such as ``${API_KEY}``."""
-    return isinstance(value, str) and _WHOLE_REFERENCE.match(value) is not None
 
 
 def expand_env(value: str, env: Mapping[str, str] | None = None) -> str:
@@ -101,18 +97,6 @@ def _is_scalar(value: object) -> bool:
 
 def _is_literal(value: object) -> bool:
     return _is_scalar(value) and value is not None and not is_env_reference(value)
-
-
-def _check_secret_reference(value: str) -> str:
-    if not is_env_reference(value):
-        raise ValueError(
-            "must be an environment reference such as ${ANTHROPIC_API_KEY}, never a literal value"
-        )
-    return value
-
-
-SecretReference = Annotated[str, AfterValidator(_check_secret_reference)]
-"""A string that must be an environment reference and never a literal secret."""
 
 
 class SpellMetadata(StrictModel):

@@ -222,10 +222,6 @@ write implement only runs after the weighing (the safety gate) returns `PASS`.
 6. **For a Kubernetes write,** check that the verbs it needs are in the
    opt-in block of `deploy/helm/ushabti/templates/rbac.yaml`.
 
-To replace a scaffold stub, keep its `name`, `kind`, and `parameters`, write
-the real `_run`, and delete the `# TODO(scaffold):` comment. The reference will
-then list it as ready.
-
 ## Safety review
 
 A change needs extra care if it touches any of these: the weighing, the guard

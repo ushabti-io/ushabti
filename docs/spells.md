@@ -79,8 +79,12 @@ A target an ushabti tends: a K3s cluster, a namespace, a Proxmox node, a service
 | `context` | string | none | Kubeconfig context to reach the cluster through when the ushabti runs outside it. Inside a cluster the pod's service account is used and this is ignored. Only valid when `kind` is `kubernetes`. |
 | `min_replicas` | integer, at least 0 | none | Fewest replicas `kubernetes.scale_deployment` may set. Default 1, so a deployment is never scaled to nothing unless this says 0. The chart's admission policy has its own bound, `agent.rbac.scale`. Only valid when `kind` is `kubernetes`. |
 | `max_replicas` | integer, greater than 0 | none | Most replicas `kubernetes.scale_deployment` may set. Default 10. Only valid when `kind` is `kubernetes`. |
-| `nodes` | list of strings | `[]` | Proxmox node names to tend. Only valid when `kind` is `proxmox`. |
-| `endpoint` | string | none | Base URL of the field, usually an environment reference such as `${PROMETHEUS_URL}`. |
+| `nodes` | list of strings | `[]` | Proxmox node names to tend. The Proxmox implements refuse any other node. Only valid when `kind` is `proxmox`. |
+| `vmids` | list of integers | `[]` | Numeric ids of the virtual machines `proxmox.start_vm` may start. It starts nothing that is not listed, so a machine stopped on purpose stays stopped unless the spell names it. The read implements see every machine on the field's nodes. Only valid when `kind` is `proxmox`. |
+| `token_id` | environment reference such as `${NAME}` | none | Proxmox API token id, in the form `user@realm!name`, as an environment reference such as `${PROXMOX_TOKEN_ID}`. Only valid when `kind` is `proxmox`. |
+| `token_secret` | environment reference such as `${NAME}` | none | Proxmox API token secret, as an environment reference such as `${PROXMOX_TOKEN_SECRET}`. Only valid when `kind` is `proxmox`. |
+| `ca_file` | string | none | Path to a PEM file of the certificate authorities that sign the Proxmox API's certificate, such as a copy of the cluster's `pve-root-ca.pem`. May be an environment reference. Without it the system's trust store is used. There is no way to turn certificate checks off. Only valid when `kind` is `proxmox`. |
+| `endpoint` | string | none | Base URL of the field, usually an environment reference such as `${PROMETHEUS_URL}`. For Proxmox, the API's `https://` URL with its port, such as `https://pve.example.invalid:8006`. |
 
 ### `spec.maat[]`
 
@@ -209,9 +213,9 @@ weighing.
 | `kubernetes.get_deployment` | `read` | Get one deployment with its desired and ready replica counts. Returns the counts under `replicas`, `missing` (desired minus ready), whether it is `ready`, its conditions, and the images it runs. | ready |
 | `kubernetes.restart_deployment` | `write` | Restart a deployment by rolling its pods, as `kubectl rollout restart` does. Sets the pod template's kubectl.kubernetes.io/restartedAt annotation to now and changes nothing else. Returns the patch that was sent. | ready |
 | `kubernetes.scale_deployment` | `write` | Set the replica count of a deployment through its scale subresource. The count must be within the field's min_replicas and max_replicas (1 and 10 unless the spell says otherwise). Returns the patch that was sent and the replica count the cluster now asks for. | ready |
-| `proxmox.node_status` | `read` | Get the status of a Proxmox node: uptime, CPU, memory, storage. | scaffold stub, not implemented yet |
-| `proxmox.list_vms` | `read` | List the virtual machines on a Proxmox node with their state. | scaffold stub, not implemented yet |
-| `proxmox.start_vm` | `write` | Start a stopped virtual machine on a Proxmox node. | scaffold stub, not implemented yet |
+| `proxmox.node_status` | `read` | Get the status of a Proxmox node. Returns `online`, and for an online node its uptime, CPU use, load average, memory, swap, and root disk, each with a used percentage, and every enabled storage with its use. `memory_used_percent`, `rootfs_used_percent`, and `storage_max_used_percent` sit at the top level. | ready |
+| `proxmox.list_vms` | `read` | List the QEMU virtual machines on a Proxmox node with their state. Returns each machine's vmid, name, status, uptime, CPU and memory use, and tags, the count, how many are running, and `not_running` (machines not running, templates excluded) with their vmids. | ready |
+| `proxmox.start_vm` | `write` | Start a stopped virtual machine on a Proxmox node. The vmid must be one of the field's vmids. Sends one start request; Proxmox refuses a machine that is already running and a template. Returns the id of the Proxmox task that starts it. | ready |
 | `prometheus.query` | `read` | Evaluate a PromQL expression at a single point in time. Returns the samples with their labels, their count, and, when there is exactly one sample, its number at `value`. | ready |
 | `prometheus.query_range` | `read` | Evaluate a PromQL expression over a time range. Returns one series per label set, each with its values and its first, last, min, and max, and, when there is exactly one series, those four numbers at the top level. | ready |
 

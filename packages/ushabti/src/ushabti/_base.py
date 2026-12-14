@@ -8,7 +8,14 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, PlainSerializer, StringConstraints
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    PlainSerializer,
+    StringConstraints,
+)
 
 
 class StrictModel(BaseModel):
@@ -78,3 +85,23 @@ Duration = Annotated[
     PlainSerializer(format_duration, return_type=str),
 ]
 """A timedelta written as a short string such as ``60s`` or ``5m``."""
+
+
+_WHOLE_REFERENCE = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$")
+
+
+def is_env_reference(value: object) -> bool:
+    """Whether a value is exactly one environment reference, such as ``${API_KEY}``."""
+    return isinstance(value, str) and _WHOLE_REFERENCE.match(value) is not None
+
+
+def _check_secret_reference(value: str) -> str:
+    if not is_env_reference(value):
+        raise ValueError(
+            "must be an environment reference such as ${ANTHROPIC_API_KEY}, never a literal value"
+        )
+    return value
+
+
+SecretReference = Annotated[str, AfterValidator(_check_secret_reference)]
+"""A string that must be an environment reference and never a literal secret."""

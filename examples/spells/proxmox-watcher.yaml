@@ -15,7 +15,12 @@ spec:
   fields:
     - name: homelab-proxmox
       kind: proxmox
+      endpoint: ${PROXMOX_URL}               # the API, such as https://pve.example.invalid:8006
+      token_id: ${PROXMOX_TOKEN_ID}          # an API token, user@realm!name; never a password
+      token_secret: ${PROXMOX_TOKEN_SECRET}
+      # ca_file: /etc/ushabti/pve-root-ca.pem  # when the API certificate is the cluster's own
       nodes: [pve-node-1, pve-node-2]
+      vmids: [101, 102]                      # the only machines proxmox.start_vm may start
     - name: homelab-metrics
       kind: prometheus
       endpoint: ${PROMETHEUS_URL}
@@ -25,9 +30,20 @@ spec:
     - proxmox.start_vm
     - prometheus.query
   maat:
-    - id: nodes-online
-      description: Every Proxmox node is online.
+    - id: node-1-online
+      description: The Proxmox node pve-node-1 is online.
       field: homelab-proxmox
+      observe:
+        implement: proxmox.node_status
+        arguments: {node: pve-node-1}
+      expect: {path: online, op: eq, value: true}
+    - id: node-1-vms-running
+      description: Every virtual machine on pve-node-1 is running.
+      field: homelab-proxmox
+      observe:
+        implement: proxmox.list_vms
+        arguments: {node: pve-node-1}
+      expect: {path: not_running, op: eq, value: 0}
     # This assertion is machine-checked. Each vigil tick runs `observe`, then
     # compares the result: a failed `expect` raises isfet (something is wrong
     # now), and a met `omen` raises an omen (it will be wrong soon).

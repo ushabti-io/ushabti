@@ -6,6 +6,14 @@ has the steps. Entries name the pull request that made the change.
 
 ## Unreleased
 
+- SDK: the Proxmox implements are built. `proxmox.node_status` and
+  `proxmox.list_vms` read a node and its virtual machines, and
+  `proxmox.start_vm` starts a stopped machine that the field lists in the new
+  `vmids` key. A proxmox field takes `token_id` and `token_secret` as
+  environment references, and an optional `ca_file`; there is no password
+  auth and no way to skip the certificate check. The agent image installs the
+  `proxmox` extra (#58).
+
 ## 0.1.0.dev3 (2026-12-14)
 
 An ushabti (one agent instance) can now restart and scale a deployment, behind

@@ -64,6 +64,8 @@ _DRIFTING = (MaatStatus.ISFET, MaatStatus.OMEN)
 
 FEED_TEXT_LIMIT: Final = 500
 """Longest text the log feed carries. Papyrus keeps the whole of it."""
+SERIES_LIMIT: Final = 5
+"""The most labelled series a summons reason names; the rest are counted."""
 
 # The log feed: what each Papyrus event says in the process log, so a log
 # pipeline shows the vigil as it happens. Only the keys that tell the story.
@@ -124,6 +126,32 @@ def _shown(value: JsonValue) -> str:
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
     return json.dumps(value)
+
+
+def _series(observation: JsonValue) -> str:
+    """The labelled series of an observation, as a sentence for a summons reason.
+
+    An observation with `samples` or `series`, as `prometheus.query` and
+    `prometheus.query_range` return, names what it measured in each one's
+    `metric` labels. A query that aggregates them away, such as `count(...)`,
+    leaves none, and the sentence is empty. At most SERIES_LIMIT are named.
+    """
+    if not isinstance(observation, dict):
+        return ""
+    items = observation.get("samples", observation.get("series"))
+    if not isinstance(items, list):
+        return ""
+    named: list[str] = []
+    for item in items:
+        metric = item.get("metric") if isinstance(item, dict) else None
+        if isinstance(metric, dict) and metric:
+            pairs = ", ".join(f"{key}={json.dumps(metric[key])}" for key in sorted(metric))
+            named.append("{" + pairs + "}")
+    if not named:
+        return ""
+    shown = "; ".join(named[:SERIES_LIMIT])
+    more = len(named) - SERIES_LIMIT
+    return f"Series: {shown}{f' and {more} more' if more > 0 else ''}. "
 
 
 def utc_now() -> datetime:
@@ -543,13 +571,13 @@ class Ushabti:
                     self.metrics.isfet.inc()
                     self._record(PapyrusEvent.ISFET, outcome.isfet.model_dump(mode="json"))
                     if not halted:
-                        raised.append(self._summon_for_isfet(outcome.isfet))
+                        raised.append(self._summon_for_isfet(outcome.isfet, data))
                 elif outcome.omen is not None and previous is not MaatStatus.OMEN:
                     found_omens.append(outcome.omen)
                     self.metrics.omens.inc()
                     self._record(PapyrusEvent.OMEN, outcome.omen.model_dump(mode="json"))
                     if not halted:
-                        raised.append(self._summon_for_omen(outcome.omen))
+                        raised.append(self._summon_for_omen(outcome.omen, data))
                 elif outcome.status is MaatStatus.IN_BALANCE and previous in _DRIFTING:
                     self._record(
                         PapyrusEvent.IN_BALANCE,
@@ -677,14 +705,14 @@ class Ushabti:
         self._record(PapyrusEvent.SUMMONS, summons.model_dump(mode="json"))
         self._wake.set()
 
-    def _summon_for_isfet(self, isfet: Isfet) -> Summons:
+    def _summon_for_isfet(self, isfet: Isfet, observation: JsonValue = None) -> Summons:
         summons = Summons(
             id=self._ids(),
             source=SummonsSource.VIGIL,
             reason=(
                 f"Ma'at assertion {isfet.assertion} does not hold: "
                 f"observed {_shown(isfet.observed)}, expected {isfet.expected}. "
-                f"Healthy: {isfet.description}"
+                f"{_series(observation)}Healthy: {isfet.description}"
             ),
             field=isfet.field,
             cause=isfet.id,
@@ -693,14 +721,14 @@ class Ushabti:
         self._enqueue(summons)
         return summons
 
-    def _summon_for_omen(self, omen: Omen) -> Summons:
+    def _summon_for_omen(self, omen: Omen, observation: JsonValue = None) -> Summons:
         summons = Summons(
             id=self._ids(),
             source=SummonsSource.VIGIL,
             reason=(
                 f"Ma'at assertion {omen.assertion} still holds but is predicted to break: "
                 f"observed {_shown(omen.observed)}, warning {omen.warning} is met. "
-                f"Healthy: {omen.description}"
+                f"{_series(observation)}Healthy: {omen.description}"
             ),
             field=omen.field,
             cause=omen.id,

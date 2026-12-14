@@ -30,9 +30,11 @@ spec:
       observe:
         implement: prometheus.query
         arguments:
-          # `or vector(0)` turns "no mismatches" into the number 0 instead of an empty result.
-          query: count(kube_deployment_spec_replicas != kube_deployment_status_replicas_available) or vector(0)
-      expect: {path: value, op: eq, value: 0}
+          # One series per deployment that is short, so the summons can name it.
+          # `count` is the number of series: 0 when every deployment is whole.
+          # A `count(...)` query would drop the labels and leave only a number.
+          query: sum by (namespace, deployment) (kube_deployment_spec_replicas != kube_deployment_status_replicas_available)
+      expect: {path: count, op: eq, value: 0}
     - id: node-memory-has-headroom
       description: Memory use on every node stays below 90 percent.
       observe:

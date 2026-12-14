@@ -6,6 +6,13 @@ has the steps. Entries name the pull request that made the change.
 
 ## Unreleased
 
+## 0.1.0.dev3 (2026-12-14)
+
+An ushabti (one agent instance) can now restart and scale a deployment, behind
+the weighing (the safety gate) and, in the Helm chart, an admission policy. An
+operator can approve or deny a call that waits for approval. Writes stay off by
+default: `dry_run` is true.
+
 - Agent: a vigil summons reason now says what is wrong first, as
   `does not hold: observed 1, expected value eq 0.`, then labels the
   assertion's description with `Healthy:`. A whole-number observation reads

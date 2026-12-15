@@ -6,6 +6,12 @@ has the steps. Entries name the pull request that made the change.
 
 ## Unreleased
 
+## 0.1.0.dev4 (2026-12-15)
+
+An ushabti (one agent instance) can now watch a Proxmox node and its virtual
+machines, and start a stopped machine that its field lists. The agent image
+carries the `proxmox` extra. Writes stay off by default: `dry_run` is true.
+
 - SDK: a Proxmox certificate error now says why the check failed (an
   untrusted issuer, a host name the certificate does not name, or an expired
   certificate) without naming the host, and the docs say when to leave

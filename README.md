@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/brand/header-dark.png">
+  <img alt="ushabti: DevOps agents that watch infrastructure and act only through a safety gate. An Ushabti tool." src="docs/brand/header-light.png" width="100%">
+</picture>
+
 # Ushabti
 
 [![CI](https://github.com/ushabti-io/ushabti/actions/workflows/ci.yaml/badge.svg)](https://github.com/ushabti-io/ushabti/actions/workflows/ci.yaml)
